@@ -1,19 +1,19 @@
-navigation *{static early}
-vel_min *
-vel_max *
-navigation_mode *
-to_loading * {dynamic late}
-to_delivery {dynamic late}
-to_base {dynamic late}
-elevator *{static early}
-lift * {dynamic late}
-drop {dynamic late}
-footprint *{static early}
-circular {dynamic late}
-square * {dynamic late}
-shelf *{static early}
-attach * {dynamic late}
-init_checks {static late}
-localization {static late}
-pose {static late}
-boot {static late}
+navigation true {static early}
+vel_min true
+vel_max true
+navigation_mode true
+to_loading true {dynamic late}
+to_delivery false {dynamic late}
+to_base false {dynamic late}
+elevator true {static early}
+lift true {dynamic late}
+drop false {dynamic late}
+footprint true {static early}
+circular false {dynamic late}
+square true {dynamic late}
+shelf true {static early}
+attach true {dynamic late}
+init_checks false {static late}
+localization false {static late}
+pose false {static late}
+boot false {static late}

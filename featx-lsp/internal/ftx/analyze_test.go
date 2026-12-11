@@ -6,16 +6,16 @@ import (
 )
 
 func TestAnalyzeRejectsSelectionInModel(t *testing.T) {
-	f := Parse("M:\n    nav : node {static early} *\n")
+	f := Parse("M:\n    nav : flag {static early} true\n")
 
-	want := `"*" selects a feature, which belongs in a feature configuration, not a model`
+	want := `"true" switches a feature, which belongs in a feature configuration, not a model`
 	if got := Analyze(f); !hasMessage(got, want) {
 		t.Errorf("missing diagnostic %q; got %v", want, messages(got))
 	}
 }
 
 func TestAnalyzeGroupingWithoutChildren(t *testing.T) {
-	f := Parse("M:\n    xor nav : node {static early}\n")
+	f := Parse("M:\n    xor nav : flag {static early}\n")
 
 	want := `"xor" groups the children of "nav", which has none`
 	if got := Analyze(f); !hasMessage(got, want) {
@@ -24,7 +24,7 @@ func TestAnalyzeGroupingWithoutChildren(t *testing.T) {
 }
 
 func TestAnalyzeGroupingOverSingleChild(t *testing.T) {
-	f := Parse("M:\n    xor nav : node {static early}\n        only : node {dynamic late}\n")
+	f := Parse("M:\n    xor nav : flag {static early}\n        only : flag {dynamic late}\n")
 
 	want := `"xor" over the single child "only" has no effect`
 	if got := Analyze(f); !hasMessage(got, want) {
@@ -35,7 +35,7 @@ func TestAnalyzeGroupingOverSingleChild(t *testing.T) {
 func TestAnalyzeWarnsOnOptionalInConfig(t *testing.T) {
 	f := Parse("nav ?{static early}\n")
 
-	want := `"?" declares a feature optional, which belongs in a feature model; use "*" to select it`
+	want := `"?" declares a feature optional, which belongs in a feature model; use "true" to select it`
 	if got := Analyze(f); !hasMessage(got, want) {
 		t.Errorf("missing diagnostic %q; got %v", want, messages(got))
 	}
@@ -51,7 +51,7 @@ func TestAnalyzeWarnsOnGroupingInConfig(t *testing.T) {
 }
 
 func TestCrossCheckUnknownFeature(t *testing.T) {
-	cfg := Parse("nonsense {static early}\n")
+	cfg := Parse("nonsense false {static early}\n")
 
 	want := `feature "nonsense" is not declared in feature model "RB-1-BASE"`
 	if got := CrossCheck(cfg, Parse(modelSrc)); !hasMessage(got, want) {
@@ -61,7 +61,7 @@ func TestCrossCheckUnknownFeature(t *testing.T) {
 
 func TestCrossCheckBindingMismatch(t *testing.T) {
 	// The model allows navigation only `static early`.
-	cfg := Parse("navigation {dynamic late}\n")
+	cfg := Parse("navigation false {dynamic late}\n")
 
 	for _, want := range []string{
 		`feature "navigation" is configured "dynamic" but the model allows only "static"`,
@@ -74,8 +74,8 @@ func TestCrossCheckBindingMismatch(t *testing.T) {
 }
 
 func TestCrossCheckSelectedChildOfUnselectedParent(t *testing.T) {
-	cfg := Parse("navigation {static early}\n" +
-		"    to_base *{dynamic late}\n")
+	cfg := Parse("navigation false {static early}\n" +
+		"    to_base true {dynamic late}\n")
 
 	want := `feature "to_base" is selected but its parent "navigation" is not`
 	if got := CrossCheck(cfg, Parse(modelSrc)); !hasMessage(got, want) {
@@ -84,8 +84,8 @@ func TestCrossCheckSelectedChildOfUnselectedParent(t *testing.T) {
 }
 
 func TestCrossCheckAllowsSelectedChildOfSelectedParent(t *testing.T) {
-	cfg := Parse("navigation *{static early}\n" +
-		"    vel_max *\n    to_base *{dynamic late}\n")
+	cfg := Parse("navigation true {static early}\n" +
+		"    vel_max true\n    to_base true {dynamic late}\n")
 
 	for _, d := range CrossCheck(cfg, Parse(modelSrc)) {
 		if d.Severity == SeverityError {
@@ -95,8 +95,8 @@ func TestCrossCheckAllowsSelectedChildOfSelectedParent(t *testing.T) {
 }
 
 func TestCrossCheckXorAllowsOneSelection(t *testing.T) {
-	cfg := Parse("elevator *{static early}\n" +
-		"    lift *{dynamic late}\n    drop {dynamic late}\n")
+	cfg := Parse("elevator true {static early}\n" +
+		"    lift true {dynamic late}\n    drop false {dynamic late}\n")
 
 	for _, d := range CrossCheck(cfg, Parse(modelSrc)) {
 		if d.Severity == SeverityError {
@@ -106,8 +106,8 @@ func TestCrossCheckXorAllowsOneSelection(t *testing.T) {
 }
 
 func TestCrossCheckXorRejectsTwoSelections(t *testing.T) {
-	cfg := Parse("elevator *{static early}\n" +
-		"    lift *{dynamic late}\n    drop *{dynamic late}\n")
+	cfg := Parse("elevator true {static early}\n" +
+		"    lift true {dynamic late}\n    drop true {dynamic late}\n")
 
 	want := `"elevator" is an xor group, so only one of its children may be selected; ` +
 		`"lift", "drop" are all selected`
@@ -118,7 +118,7 @@ func TestCrossCheckXorRejectsTwoSelections(t *testing.T) {
 }
 
 func TestCrossCheckReportsCoverage(t *testing.T) {
-	cfg := Parse("navigation *{static early}\n")
+	cfg := Parse("navigation true {static early}\n")
 
 	var hint *Diagnostic
 	for _, d := range CrossCheck(cfg, Parse(modelSrc)) {
@@ -165,7 +165,7 @@ func TestAnalyzeStrictRangesAreCheckedToo(t *testing.T) {
 	}
 
 	for entry, want := range cases {
-		f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        " + entry + "\n")
+		f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        " + entry + "\n")
 
 		if got := Analyze(f); !hasMessage(got, want) {
 			t.Errorf("%s: missing diagnostic %q; got %v", entry, want, messages(got))
@@ -180,7 +180,7 @@ func TestAnalyzeInclusiveBoundaryIsAccepted(t *testing.T) {
 		`p : double (3.0) lt_eq<3.0>`,
 		`p : double (3.0) bounds<0.0, 3.0>`,
 	} {
-		f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        " + entry + "\n")
+		f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        " + entry + "\n")
 
 		for _, d := range Analyze(f) {
 			if d.Severity == SeverityError {
@@ -202,7 +202,7 @@ func TestAnalyzeBoundsStandsAlone(t *testing.T) {
 	}
 
 	for src, named := range conflicts {
-		f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        p : double (1.5) " + src + "\n")
+		f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        p : double (1.5) " + src + "\n")
 
 		var found bool
 		for _, d := range Analyze(f) {
@@ -225,7 +225,7 @@ func TestAnalyzeComparisonsPairWithoutBounds(t *testing.T) {
 		"gt_eq<0.0> lt<3.0>",
 		"bounds<0.0, 3.0>",
 	} {
-		f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        p : double (1.5) " + src + "\n")
+		f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        p : double (1.5) " + src + "\n")
 
 		for _, d := range Analyze(f) {
 			if d.Severity == SeverityError {
@@ -244,7 +244,7 @@ func TestAnalyzeEnumerationStandsAloneAgainstSizes(t *testing.T) {
 		"one_of<autonomous, manual> fixed_size<6>",
 		"one_of<autonomous, manual> not_empty<>",
 	} {
-		f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        p : string (manual) " + src + "\n")
+		f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        p : string (manual) " + src + "\n")
 
 		var found bool
 		for _, d := range Analyze(f) {
@@ -261,7 +261,7 @@ func TestAnalyzeEnumerationStandsAloneAgainstSizes(t *testing.T) {
 // A comparison beside an enumeration narrows it rather than duplicating it, so
 // it stays legal as long as something survives.
 func TestAnalyzeEnumerationNarrowedByAComparison(t *testing.T) {
-	f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        p : double (2.0) one_of<1.0, 2.0, 3.0> gt<1.5>\n")
+	f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        p : double (2.0) one_of<1.0, 2.0, 3.0> gt<1.5>\n")
 
 	for _, d := range Analyze(f) {
 		if d.Severity == SeverityError {
@@ -280,7 +280,7 @@ func TestAnalyzeEnumerationWithNothingLeft(t *testing.T) {
 	}
 
 	for _, src := range cases {
-		f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        p : " + src + "\n")
+		f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        p : " + src + "\n")
 
 		want := "no value one_of<> permits satisfies the other validators, so nothing is acceptable"
 		if !hasMessage(Analyze(f), want) {
@@ -292,7 +292,7 @@ func TestAnalyzeEnumerationWithNothingLeft(t *testing.T) {
 // An enumerated value is one element of an array, so it cannot settle the
 // array's own length and must not be judged against a size validator.
 func TestAnalyzeEnumerationOverArrayElementsIsNotSized(t *testing.T) {
-	f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        p : double_array (1.0, 2.0) one_of<1.0, 2.0>\n")
+	f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        p : double_array (1.0, 2.0) one_of<1.0, 2.0>\n")
 
 	for _, d := range Analyze(f) {
 		if strings.Contains(d.Message, "nothing is acceptable") {
@@ -301,19 +301,19 @@ func TestAnalyzeEnumerationOverArrayElementsIsNotSized(t *testing.T) {
 	}
 }
 
-// A validator constrains a value, and only a parameter has one. A node is
+// A validator constrains a value, and only a parameter has one. A flag is
 // bound, not valued, so it carries bindings and children instead.
 func TestAnalyzeValidatorOnlyOnAParameter(t *testing.T) {
-	want := "a node cannot carry a validator; only a parameter constrains its own value"
+	want := "a flag cannot carry a validator; only a parameter constrains its own value"
 
 	for _, src := range []string{
-		// Written behind the node's own bindings.
-		"RB-1-BASE:\n    demo : node {dynamic late} bounds<0.0, 3.0>\n",
-		"RB-1-BASE:\n    demo : node {dynamic late} gt<0.0>\n",
-		"RB-1-BASE:\n    demo : node {dynamic late} one_of<a, b>\n",
-		"RB-1-BASE:\n    demo : node {dynamic late} not_empty<>\n",
+		// Written behind the flag's own bindings.
+		"RB-1-BASE:\n    demo : flag {dynamic late} bounds<0.0, 3.0>\n",
+		"RB-1-BASE:\n    demo : flag {dynamic late} gt<0.0>\n",
+		"RB-1-BASE:\n    demo : flag {dynamic late} one_of<a, b>\n",
+		"RB-1-BASE:\n    demo : flag {dynamic late} not_empty<>\n",
 		// Or on its own line beneath it, where a child or a constraint goes.
-		"RB-1-BASE:\n    demo : node {dynamic late}\n        bounds<0.0, 3.0>\n",
+		"RB-1-BASE:\n    demo : flag {dynamic late}\n        bounds<0.0, 3.0>\n",
 	} {
 		f := Parse(src)
 		got := append(f.Diagnostics, Analyze(f)...)
@@ -327,7 +327,7 @@ func TestAnalyzeValidatorOnlyOnAParameter(t *testing.T) {
 // A configuration selects features; what a parameter may hold is the model's
 // to say. One misplaced validator is one mistake and gets one message.
 func TestAnalyzeValidatorNotInAConfiguration(t *testing.T) {
-	f := Parse("nav *{static early}\np * bounds<0.0, 3.0>\n")
+	f := Parse("nav true {static early}\np true bounds<0.0, 3.0>\n")
 
 	want := "a validator belongs on the parameter in the feature model, not in a configuration"
 	if !hasMessage(f.Diagnostics, want) {

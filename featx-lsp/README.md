@@ -54,23 +54,31 @@ terminal and the two generators can never disagree about whether a document is
 valid.
 
 **As an implementation check**, with `-lint -implementations`, which asks
-whether each node in the model actually has something implementing it in the
+whether each flag in the model actually has something implementing it in the
 workspace you have built:
 
 ```
 $ featx-lsp -lint -implementations featxcli/featxcli/model
-features.ftx:5:9: error: no component is registered as "Lifter" for feature "lifter"; register it with rclcpp_components_register_nodes, or for rclpy a line in the package's components file
+features.ftx:5:9: error: no feature plugin is registered as "Lifter" for feature "lifter"; register it with pluginlib_export_plugin_description_file, or for rclpy with a py_pluginlib registration in the package
 features.ftx:6:5: error: feature "gripper" is bound static and early, so package "gripper" must install an executable "gripper" composing it; nothing does
 ```
 
 What must exist depends on the bindings, so the check does too. A feature bound
 `static early` is compiled into a manual composition and launched, so it needs
-an executable named after it; registering a component of the same name does not
-make it bindable. Everything else is loaded, so it needs a registered component
+an executable named after it; registering a plugin of the same name does not
+make it bindable. Everything else is bound dynamically, so it needs a plugin
+registered against `featx::FeatureBase` in C++ or `FeatureBase` in Python,
 whose class name is the feature's name in `PascalCase` — the only link between
 a feature and its implementation, and the easiest thing to get wrong. A typed
-feature is a parameter of the node that encloses it and is not checked, having
+feature is a parameter of the flag that encloses it and is not checked, having
 nothing to implement.
+
+Both plugin systems are read from the ament resource index, under the package
+owning the base class: `featxbinder__pluginlib__plugin` for C++ and
+`featxbinder_py__py_pluginlib__plugin` for Python. A Python feature registered
+through setuptools entry points rather than a description file is found too,
+since `py_pluginlib` accepts either and a check that read only the index would
+report a feature that is there as missing.
 
 It also rejects a `static early` feature implemented in rclpy. That binding
 leaves a deselected feature out of the binary, which is the preprocessor's
@@ -81,7 +89,7 @@ after its package installs exactly where a manual composition is looked for, so
 an executable existing proves nothing here:
 
 ```
-features.ftx:2:5: error: feature "gripper" is bound static and early, but "gripper" implements it as an rclpy component; compile-time binding needs a compile step, so a deselected feature would stay installed. Bind it static late, or implement it in rclcpp
+features.ftx:2:5: error: feature "gripper" is bound static and early, but "gripper" implements it as an rclpy plugin; compile-time binding needs a compile step, so a deselected feature would stay installed. Bind it static late, or implement it in rclcpp
 ```
 
 This is **not** one of the model's own diagnostics and the editor never reports
@@ -99,9 +107,41 @@ there is nothing to check against. Build the workspace and source its
 install/setup.bash.
 ```
 
+
+**As a mapping check**, with `-lint -mapping <file>`, which asks whether the
+model and featxcli's feature-node mapping say the same thing:
+
+```
+$ featx-lsp -lint -mapping featxcli/featxcli/config/feature_node_mapping.yaml \
+      featxcli/featxcli/model
+features.ftx:16:9: error: feature "drop" belongs to no node in featxcli/featxcli/config/feature_node_mapping.yaml, so there is nothing to bring it up on; list it under the node that should host it
+feature_node_mapping.yaml:38:1: error: feature "lowerer" is not declared in the model
+```
+
+A feature is a class, so it runs on a node, and that file is where featxcli
+reads which one. The two can drift apart in both directions, so both are
+checked and each is reported in the file it is a mistake in — which is why
+some of these findings name a `.yaml` line rather than an `.ftx` one:
+
+- a flag in the model that the mapping gives no node, which `featx load` would
+  refuse for want of anywhere to bring it up;
+- a mapped name the model does not declare, or that is the model's root;
+- a mapped name the model declares as a parameter, which is bound with its
+  flag and so belongs to whatever node that flag does;
+- a feature listed under two nodes, since it runs on one;
+- a `static early` feature listed under a node other than its own, which it
+  cannot run on: it is compiled into an executable of its own name.
+
+Only the shape featxcli writes is read — names listed under names, beneath a
+single `nodes:` — and a file that is not that shape is reported with the line
+to look at rather than half read. Like the implementation check this is asked
+for and never reported by the editor, since the mapping is a second file the
+model knows nothing about; unlike it, the answer is the same wherever you run
+it, because both files are in the repository.
+
 **As a parameter-schema generator**, with `-params`, which renders a model's
 typed parameters as [generate_parameter_library](https://github.com/PickNikRobotics/generate_parameter_library)
-specifications — one file per node that declares any:
+specifications — one file per flag that declares any:
 
 ```
 $ featx-lsp -params -w featxcli/featxcli/model/features.ftx
@@ -111,8 +151,8 @@ wrote featxcli/featxcli/model/to_loading_params.yaml
 The DSL's type names and validators were chosen to match the library's, so the
 mapping is direct. Two fields are derived rather than written: `description` is
 always blank, for a human to fill in, and `read_only` states the **binding
-mode** of the node the specification is for: `true` for `static`, since such a
-node cannot be rebound and so neither can its parameters, and `false` for
+mode** of the flag the specification is for: `true` for `static`, since such a
+flag cannot be rebound and so neither can its parameters, and `false` for
 `dynamic`, whose parameters stay reconfigurable. Both are written out rather
 than leaving the false case to the generator's default, so a specification
 states what the model says instead of leaving it to be read from an absence.
@@ -120,27 +160,27 @@ states what the model says instead of leaving it to be read from an absence.
 A parameter written at a **grouping** is declared on each of its alternatives
 rather than on the grouping itself. A grouping is a choice point: its children
 are the alternatives, and one of them is what runs. Since a ROS parameter
-belongs to a single node and the alternatives are nodes of their own, declaring
-a maximum velocity on the grouping would put it on the node that does not move,
+belongs to a single flag and the alternatives are flags of their own, declaring
+a maximum velocity on the grouping would put it on the flag that does not move,
 where the ones that do cannot read it. So this
 
 ```
-xor navigation : node {static early} ?
+xor navigation : flag {static early} ?
     vel_max : double (1.6) bounds<0.0, 3.0>
-    to_loading : node {dynamic late}
-    to_delivery : node {dynamic late}
+    to_loading : flag {dynamic late}
+    to_delivery : flag {dynamic late}
 ```
 
 emits `to_loading_params.yaml` and `to_delivery_params.yaml`, each declaring
 `vel_max`, and nothing for `navigation`. This is why `read_only` is read off
-the receiving node rather than off the parameter's place in the model: these
+the receiving flag rather than off the parameter's place in the model: these
 two are bound dynamically, so their copies stay reconfigurable even though the
-grouping above them is static. A plain node is a worker rather than a choice
+grouping above them is static. A plain flag is a worker rather than a choice
 point, so it keeps what it declares, and a grouping with no alternatives keeps
 its parameters rather than dropping them silently.
 
 **As a parameter-schema installer**, with `-sync`, which puts each
-specification in the package that implements the node it belongs to, so a
+specification in the package that implements the flag it belongs to, so a
 parameter is declared once in the feature model and read from there. Point
 `-into` at the directory holding the feature packages. Like the generators it
 reports and changes nothing until given `-w`:
@@ -159,15 +199,17 @@ to_loading does not build its specification yet. Add to src/packages/navigation:
 ```
 
 The three specifications land in `navigation` because `to_loading` and its
-siblings are components built by that package: the node is looked for first,
-then the features it sits under. The target is named rather than left blank,
-since a node is built as a target of its own name.
+siblings are plugins built by that package: the flag is looked for first,
+then the features it sits under. That order is what lets features be packaged
+either way — a feature with a package of its own is found by its own name, a
+plugin built inside a parent's package by that parent's. The target is named
+rather than left blank, since a flag is built as a target of its own name.
 
-Each node is reported as `create`, `update` or `unchanged`, so re-running is
+Each flag is reported as `create`, `update` or `unchanged`, so re-running is
 cheap and a hand-edited specification is restored to what the model says.
 
 A specification the model no longer asks for is **removed**, which keeps a
-parameter that moves — between nodes, or between packages — from leaving its
+parameter that moves — between flags, or between packages — from leaving its
 old file behind for a build to keep generating from. Every file written carries
 a marker:
 
@@ -187,10 +229,10 @@ somewhere this run never visits.
 
 Two things are reported rather than done:
 
-- **A node with no package of its own** exits non-zero and names the node, so a
+- **A flag with no package of its own** exits non-zero and names the flag, so a
   build fails instead of quietly dropping parameters that have nowhere to go.
-  The node is tried first and then the features it sits under, since an
-  alternative is usually a component inside the package built for the grouping
+  The flag is tried first and then the features it sits under, since an
+  alternative is usually a plugin inside the package built for the grouping
   that holds it — `to_loading`'s specification belongs to `navigation`.
 - **A destination that does not build what it was given** is told what to add.
   Which target links the generated library is the package's business, and the
@@ -229,7 +271,7 @@ that exact string.
 Neither document kind carries a header, and the two have **different entry
 grammars**. A model opens with its root feature and declares what each feature
 is and what it allows; a configuration is a bare list of entries that name a
-feature, mark it and fix its binding.
+feature, switch it on or off and fix its binding.
 
 ```
 model       := root (modelEntry | constraint)*
@@ -238,12 +280,12 @@ modelEntry  := INDENT [grouping] NAME ":" type [bindings] [value] [validator] [m
 constraint  := INDENT ["!"] "[" NAME (op NAME)* "]"
 
 config      := configEntry*
-configEntry := NAME [marker] [bindings] [value]
+configEntry := NAME switch [bindings] [value]
 
 grouping   := "or" | "xor"
 marker     := "?"                            -- optional   (models)
-            | "*"                            -- selected   (configurations)
-type       := "node" | "bool" | "int" | "double" | "string"
+switch     := "true" | "false"               -- selected   (configurations)
+type       := "flag" | "bool" | "int" | "double" | "string"
             | "bool_array" | "int_array" | "double_array" | "string_array"
 bindings   := "{" mode time "}"
 value      := "(" literal ("," literal)* ")"
@@ -260,10 +302,10 @@ are each optional and may be written in any order; the ordering above is the
 canonical one the formatter produces.
 
 ```
-RB-1-BASE:                                      navigation *{static early}
-    xor navigation : node {static early} ?      vel_max *
-        vel_max : double (1.6)                  to_loading {dynamic late}
-        to_loading : node {dynamic late}
+RB-1-BASE:                                      navigation true {static early}
+    xor navigation : flag {static early} ?      vel_max true
+        vel_max : double (1.6)                  to_loading false {dynamic late}
+        to_loading : flag {dynamic late}
             [square && attach && lift]
 ```
 
@@ -276,13 +318,19 @@ apart: a first line of `NAME:` and nothing else opens a model, and anything
 else opens a configuration.
 
 A configuration restates neither the type nor the grouping, and carries no
-constraints — all three belong to the model. `*` marks a feature selected.
+constraints — all three belong to the model. Every entry says instead whether
+its feature is `true` or `false`, which is what selects it: an entry that says
+neither is incomplete, and is read as `false` and reported. The older `*` is
+rejected with a message naming the two words that replaced it, so a model
+written against it says so once rather than parsing as something else.
 
 Whether an entry carries a binding follows from the type the model gave it, and
-since a configuration declares no types the parser cannot tell: a node must be
+since a configuration declares no types the parser cannot tell: a flag must be
 configured with one, a parameter must not, and both are reported by the
 cross-document check rather than the parser. A parameter may carry a value to
-override the model's default — `vel_max *(2.0)`.
+override the model's default — `vel_max true (2.0)`. The switch words are the
+boolean literals, and a `bool` parameter takes both without ambiguity, since a
+value is parenthesised and a switch is not: `use_sim_time true (false)`.
 
 ### Groupings
 
@@ -292,29 +340,30 @@ together:
 - `xor` — only one child may be selected at a time.
 - `or` — more than one may be, with no upper bound.
 
-A grouping therefore only means something on a node, which is the only thing
+A grouping therefore only means something on a flag, which is the only thing
 that can have children. A parameter of any type carrying one is an error.
 
 ### Selection reaches parameters
 
-A typed parameter is part of the node it belongs to, so selecting the node
-selects the parameter too: if a non-node child of a selected feature is not
+A typed parameter is part of the flag it belongs to, so selecting the flag
+selects the parameter too: if a non-flag child of a selected feature is not
 itself selected, that is an error. Two consequences follow:
 
-- Every parameter of a selected node needs a selected entry in the
+- Every parameter of a selected flag needs a selected entry in the
   configuration, and the coverage hint asks for one.
-- An `xor` group ranges over its **node** children only. A parameter's
+- An `xor` group ranges over its **flag** children only. A parameter's
   selection is forced rather than chosen, so counting it as an alternative
   would make every group unsatisfiable the moment the group was selected.
 
 ### Types
 
-Every feature declares a type. A `node` is a bindable unit of behaviour and
-must declare its bindings in braces. The rest are typed parameters of the node
+Every feature declares a type. A `flag` is a feature in its own right — a
+class, switched on or off by a configuration — and must declare its bindings
+in braces. The rest are typed parameters of the flag
 that encloses them, and may carry a value in parentheses:
 
 ```
-xor navigation : node {static early} ?
+xor navigation : flag {static early} ?
     vel_max : double (1.6) bounds<0.0, 3.0>
     joints : string_array (j1, j2)
 ```
@@ -325,13 +374,13 @@ needed when generating its schema. An array's value is a comma-separated list;
 within one element the tokens rejoin, so a string needs no quoting even when it
 contains spaces: `label : string (go fast)`.
 
-A parameter with no bindings of its own is bound with its enclosing node, which
-hover reports. Giving a node a value, or a parameter children, is an error.
+A parameter with no bindings of its own is bound with its enclosing flag, which
+hover reports. Giving a flag a value, or a parameter children, is an error.
 
 ### Validators
 
 A validator constrains a value, so it can only be written on a **parameter**. A
-node is bound rather than valued — it carries bindings, children and
+flag is bound rather than valued — it carries bindings, children and
 constraints instead — and the root is only the model's name, so neither takes
 one. Nor does a configuration: which values a parameter may hold is the model's
 to state, and a configuration only selects features.
@@ -340,7 +389,7 @@ Each validator is written by the name `generate_parameter_library` gives it,
 with its arguments after it, so the model and the generated schema use the same
 word. An editor completes these, offering only the ones the parameter's type
 accepts — ranges and `one_of` on a `double`, lengths and `one_of` on a
-`string`, and nothing at all on a node:
+`string`, and nothing at all on a flag:
 
 | Written | Generated | Meaning |
 |---|---|---|
@@ -418,7 +467,8 @@ match, the wrong number of arguments, a validator twice on one parameter, a
 pair that nothing can satisfy (`gt<10.0> lt<5.0>`), a comparison written beside
 `bounds<>`, a range whose ends are reversed, and a default its own validators
 reject — including one too short or
-too long for a size. All of these would otherwise wait until the node started.
+too long for a size. All of these would otherwise wait until the feature was
+bound.
 
 ### Constraints
 
@@ -426,7 +476,7 @@ Containment is carried by nesting, so the cross-tree constraints sit on their
 own bracketed line one level in from the entry they govern:
 
 ```
-to_loading : node {dynamic late}
+to_loading : flag {dynamic late}
     [square && attach && lift]
 ```
 
@@ -456,11 +506,12 @@ Syntax, per document:
 - an old `feature_model:` or `feature_config:` header, reported with the form
   that replaced it
 - a missing `:`, a missing feature name, a missing or unknown type
-- a node that declares no bindings, or a configuration entry that does not
+- a flag that declares no bindings, or a configuration entry that does not
 - a colon or a type in a configuration entry, or anything after its binding
 - unclosed `{`, `(` or `[`
 - a missing or duplicated binding mode or binding time, or an unknown binding word
 - a feature declared twice, or a marker left in its old position before the colon
+- `*` where a switch belongs, reported with the two words that replaced it
 - siblings indented to different columns
 - a constraint with no operands, a leading, trailing or missing connective,
   mixed connectives, or a reserved word used as an operand
@@ -468,16 +519,17 @@ Syntax, per document:
 
 Semantics, per document:
 
-- `*` in a model — selection belongs in a configuration
+- `true` or `false` in a model — switching a feature belongs in a configuration
 - `?`, a grouping, or a constraint in a configuration — all belong in a model
+- a configuration entry that is neither `true` nor `false`, read as `false`
 - a grouping on a parameter, which can never have children
-- a grouping on a node with no children, or with only one
-- a value or a validator on a node, or children on a parameter
-- a parameter with no enclosing bound node, so nothing is bound with it
+- a grouping on a flag with no children, or with only one
+- a value or a validator on a flag, or children on a parameter
+- a parameter with no enclosing bound flag, so nothing is bound with it
 - a value that does not suit its type: `double (fast)`, `int (1.5)`, `bool (yes)`
 - a scalar given several values, or an array element of the wrong type
 - a validator that cannot apply: a range on a non-numeric type, a size on a
-  scalar, a validator on a node, an unknown name, the wrong number of
+  scalar, a validator on a flag, an unknown name, the wrong number of
   arguments, a validator written twice, a comparison or an enumeration beside
   `bounds<>`, a length validator beside `one_of<>`, an enumeration none of
   whose values pass the other validators, a reversed range, a pair nothing can satisfy, or a `fixed_size`
@@ -498,11 +550,11 @@ Semantics, per document:
 Against the feature model, for a configuration:
 
 - a feature the model does not declare
-- a node configured without a binding, or a parameter configured with one
+- a flag configured without a binding, or a parameter configured with one
 - a configured value that does not suit the type the model declared
 - a binding mode or time the model does not allow
 - a selected feature whose parent is not selected
-- a selected node whose typed parameters are not selected, or are omitted
+- a selected flag whose typed parameters are not selected, or are omitted
 - a selected feature whose requirements are not selected, or are omitted
   entirely; for a `||` requirement, that none of its operands is selected
 - two features that exclude each other both selected
@@ -523,13 +575,13 @@ project's own `features.ftx` and `configs.ftx` analyse clean:
 - **`xor` means *at most* one**, not exactly one. `configs.ftx` selects
   `navigation` while selecting none of its three alternatives; treating `xor`
   as "exactly one" would flag that, so only a second selection is an error.
-- **No mandatory-child rule for nodes.** A child without `?` is mandatory in
-  feature-model theory, which would require every node child of a selected
+- **No mandatory-child rule for flags.** A child without `?` is mandatory in
+  feature-model theory, which would require every flag child of a selected
   parent to be selected. `configs.ftx` does not satisfy that, so the rule is
   not enforced. Parameters are the exception: their selection *is* forced, by
   the rule above.
 - **`or` has no lower bound.** It is read as "no upper bound on how many", not
-  the conventional "one or more", so a selected `or` node with no selected
+  the conventional "one or more", so a selected `or` flag with no selected
   children is not reported.
 - **Binding order is not fixed.** `static early` and `early static` both parse.
   Every file in the repository writes mode first; nothing rejects the reverse.
@@ -577,11 +629,12 @@ command = "featx-lsp"
 
 | Path | Contents |
 |---|---|
-| `cmd/featx-lsp` | the binary: flags, stdio wiring, `-lint`, `-emit`, `-params`, `-sync`, exit status |
+| `cmd/featx-lsp` | the binary: flags, stdio wiring, `-lint`, `-emit`, `-params`, `-sync`, the `-implementations` and `-mapping` checks, exit status |
 | `internal/ftx` | the DSL — tokeniser, parser, analyser, formatter |
 | `internal/lint` | the full check pipeline, including cross-file model lookup |
 | `internal/emit` | rendering documents as featx JSON and as parameter schemas |
 | `internal/ament` | reading what a built workspace provides, for `-implementations` |
+| `internal/mapping` | reading featxcli's feature-node mapping, for `-mapping` |
 | `internal/jsonrpc` | `Content-Length` framing and JSON-RPC 2.0 messages |
 | `internal/lsp` | the subset of LSP types the server uses |
 | `internal/server` | request dispatch and the language features |

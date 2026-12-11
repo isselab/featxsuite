@@ -24,6 +24,13 @@ var (
 			Documentation: "Bound after the configuration has started."},
 	}
 
+	markerItems = []lsp.CompletionItem{
+		{Label: "true", Kind: lsp.CompletionItemKindEnum, Detail: "selection",
+			Documentation: "Selected: the feature is bound as its binding clause says."},
+		{Label: "false", Kind: lsp.CompletionItemKindEnum, Detail: "selection",
+			Documentation: "Not selected: nothing is bound for the feature."},
+	}
+
 	groupingItems = []lsp.CompletionItem{
 		{Label: "xor", Kind: lsp.CompletionItemKindKeyword, Detail: "grouping",
 			Documentation: "The children of this feature are alternatives; at most one may be selected."},
@@ -32,17 +39,17 @@ var (
 	}
 
 	typeItems = []lsp.CompletionItem{
-		{Label: "node", Kind: lsp.CompletionItemKindKeyword, Detail: "type",
-			Documentation: "A bindable unit of behaviour. Its bindings follow in braces.",
-			InsertText:    "node {"},
+		{Label: "flag", Kind: lsp.CompletionItemKindKeyword, Detail: "type",
+			Documentation: "A feature that is switched on or off: a class the binder hosts. Its bindings follow in braces.",
+			InsertText:    "flag {"},
 		{Label: "bool", Kind: lsp.CompletionItemKindKeyword, Detail: "type",
-			Documentation: "A true/false parameter of the enclosing node."},
+			Documentation: "A true/false parameter of the enclosing flag."},
 		{Label: "int", Kind: lsp.CompletionItemKindKeyword, Detail: "type",
-			Documentation: "A whole-number parameter of the enclosing node."},
+			Documentation: "A whole-number parameter of the enclosing flag."},
 		{Label: "double", Kind: lsp.CompletionItemKindKeyword, Detail: "type",
-			Documentation: "A floating-point parameter of the enclosing node."},
+			Documentation: "A floating-point parameter of the enclosing flag."},
 		{Label: "string", Kind: lsp.CompletionItemKindKeyword, Detail: "type",
-			Documentation: "A textual parameter of the enclosing node."},
+			Documentation: "A textual parameter of the enclosing flag."},
 		{Label: "bool_array", Kind: lsp.CompletionItemKindKeyword, Detail: "type",
 			Documentation: "A list of true/false values."},
 		{Label: "int_array", Kind: lsp.CompletionItemKindKeyword, Detail: "type",
@@ -194,7 +201,13 @@ func (s *Server) completionsFor(file *ftx.File, uri, prefix string, line int) []
 	}
 
 	if file.Kind == ftx.KindConfig {
-		items = append(items, s.unconfiguredFeatures(file, uri)...)
+		// Once a name is written what follows it is the switch, so the names
+		// are offered only where one can still be started.
+		if strings.TrimSpace(prefix) != "" && strings.HasSuffix(prefix, " ") {
+			items = append(items, markerItems...)
+		} else {
+			items = append(items, s.unconfiguredFeatures(file, uri)...)
+		}
 	}
 
 	return items
@@ -253,9 +266,27 @@ func bindingCompletions(inBraces string) []lsp.CompletionItem {
 	return items
 }
 
-// entryDetail renders a feature as a configuration entry would declare it.
+// entryDetail renders what the model says about a feature, which is the hint
+// shown beside its name rather than what gets inserted.
 func entryDetail(ft *ftx.Feature) string {
 	out := ft.Type.String()
+
+	if ft.HasBindings {
+		out += " {" + ft.Binding() + "}"
+	}
+	if ft.HasDefault {
+		out += " (" + ft.DefaultText() + ")"
+	}
+
+	return out
+}
+
+// configEntry renders the configuration entry a model declaration calls for,
+// which is what completing a name inserts. It starts the feature `false`: an
+// entry is added to say what a feature's binding is, and selecting it is a
+// separate decision the author makes deliberately.
+func configEntry(ft *ftx.Feature) string {
+	out := ft.Name + " false"
 
 	if ft.HasBindings {
 		out += " {" + ft.Binding() + "}"
@@ -290,7 +321,7 @@ func (s *Server) unconfiguredFeatures(cfg *ftx.File, uri string) []lsp.Completio
 			Kind:          lsp.CompletionItemKindProperty,
 			Detail:        entryDetail(declared),
 			Documentation: fmt.Sprintf("Declared in feature model %q.", model.ModelName),
-			InsertText:    declared.Name + " : " + entryDetail(declared),
+			InsertText:    configEntry(declared),
 		})
 	}
 

@@ -4,44 +4,44 @@ import "testing"
 
 // modelSrc mirrors featxcli/featxcli/model/features.ftx.
 const modelSrc = `RB-1-BASE:
-    xor navigation : node {static early} ?
+    xor navigation : flag {static early} ?
         vel_max : double (1.5)
-        to_loading : node {dynamic late}
+        to_loading : flag {dynamic late}
             [square && attach && lift]
-        to_delivery : node {dynamic late}
+        to_delivery : flag {dynamic late}
             [circular && drop]
-        to_base : node {dynamic late}
-    xor elevator : node {static early} ?
-        lift : node {dynamic late}
-        drop : node {dynamic late}
-    shelf : node {static early} ?
-        attach : node {dynamic late} ?
-    init_checks : node {static late}
+        to_base : flag {dynamic late}
+    xor elevator : flag {static early} ?
+        lift : flag {dynamic late}
+        drop : flag {dynamic late}
+    shelf : flag {static early} ?
+        attach : flag {dynamic late} ?
+    init_checks : flag {static late}
         [boot && pose]
-    localization : node {static late}
-        pose : node {static late}
-    boot : node {static late}
-    square : node {dynamic late}
-    circular : node {dynamic late}
+    localization : flag {static late}
+        pose : flag {static late}
+    boot : flag {static late}
+    square : flag {dynamic late}
+    circular : flag {dynamic late}
 `
 
 // configSrc mirrors featxcli/featxcli/model/configs.ftx.
-const configSrc = `navigation *{static early}
-vel_max *
-to_loading {dynamic late}
-to_delivery {dynamic late}
-to_base {dynamic late}
-elevator *{static early}
-lift {dynamic late}
-drop {dynamic late}
-shelf *{static early}
-attach {dynamic late}
-init_checks {static late}
-localization {static late}
-pose {static late}
-boot {static late}
-square {dynamic late}
-circular {dynamic late}
+const configSrc = `navigation true {static early}
+vel_max true
+to_loading false {dynamic late}
+to_delivery false {dynamic late}
+to_base false {dynamic late}
+elevator true {static early}
+lift false {dynamic late}
+drop false {dynamic late}
+shelf true {static early}
+attach false {dynamic late}
+init_checks false {static late}
+localization false {static late}
+pose false {static late}
+boot false {static late}
+square false {dynamic late}
+circular false {dynamic late}
 `
 
 func TestParseModelHeader(t *testing.T) {
@@ -83,8 +83,8 @@ func TestParseEntryFields(t *testing.T) {
 	if !nav.Optional {
 		t.Error("Optional = false, want true")
 	}
-	if nav.Type != TypeNode {
-		t.Errorf("Type = %v, want node", nav.Type)
+	if nav.Type != TypeFlag {
+		t.Errorf("Type = %v, want flag", nav.Type)
 	}
 	if !nav.HasBindings {
 		t.Error("HasBindings = false, want true")
@@ -96,7 +96,7 @@ func TestParseEntryFields(t *testing.T) {
 		t.Errorf("Time = %v, want %v", nav.Time, TimeEarly)
 	}
 	if nav.HasDefault {
-		t.Error("a node must not carry a default")
+		t.Error("a flag must not carry a default")
 	}
 
 	want := []string{"vel_max", "to_loading", "to_delivery", "to_base"}
@@ -131,15 +131,15 @@ func TestParseTypedParameter(t *testing.T) {
 		t.Error("HasBindings = true: vel_max declares none")
 	}
 
-	// With no bindings of its own, the enclosing node's apply.
-	if n := vel.BindingNode(); n == nil || n.Name != "navigation" {
-		t.Errorf("BindingNode = %v, want navigation", n)
+	// With no bindings of its own, the enclosing flag's apply.
+	if n := vel.BindingOwner(); n == nil || n.Name != "navigation" {
+		t.Errorf("BindingOwner = %v, want navigation", n)
 	}
 }
 
 func TestParseAllTypes(t *testing.T) {
 	src := "M:\n" +
-		"    root_node : node {static early}\n" +
+		"    root_node : flag {static early}\n" +
 		"        n : double (1)\n" +
 		"        s : string (hello)\n" +
 		"        b : bool (true)\n"
@@ -173,7 +173,7 @@ func TestParseAllTypes(t *testing.T) {
 }
 
 func TestParseBindingsInEitherOrder(t *testing.T) {
-	f := Parse("M:\n    a : node {early static}\n")
+	f := Parse("M:\n    a : flag {early static}\n")
 
 	if errs := errorsOf(f.Diagnostics); len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
@@ -235,6 +235,9 @@ func TestParseConstraintLineDoesNotNest(t *testing.T) {
 	}
 }
 
+// Every entry says whether its feature is switched on, so both words are read
+// and both are recorded as a marker: `false` is a decision the configuration
+// states, not an absence.
 func TestParseSelectionMarker(t *testing.T) {
 	f := Parse(configSrc)
 
@@ -242,16 +245,48 @@ func TestParseSelectionMarker(t *testing.T) {
 	if !ok {
 		t.Fatal("navigation not found")
 	}
-	if !nav.Selected {
-		t.Error("navigation Selected = false, want true")
+	if !nav.Selected || !nav.HasMarker || nav.MarkerText != "true" {
+		t.Errorf("navigation: Selected = %v, MarkerText = %q, want true and \"true\"",
+			nav.Selected, nav.MarkerText)
 	}
 
 	lift, ok := f.Lookup("lift")
 	if !ok {
 		t.Fatal("lift not found")
 	}
-	if lift.Selected || lift.HasMarker {
-		t.Error("lift should carry no marker")
+	if lift.Selected || !lift.HasMarker || lift.MarkerText != "false" {
+		t.Errorf("lift: Selected = %v, MarkerText = %q, want false and \"false\"",
+			lift.Selected, lift.MarkerText)
+	}
+}
+
+// The older spelling is reported rather than accepted silently, and the entry
+// is read as selected so the rest of the line is still checked.
+func TestParseRejectsTheStarMarker(t *testing.T) {
+	f := Parse("navigation *{static early}\n")
+
+	want := `"*" no longer selects a feature; write "true" or "false"`
+	if !hasMessage(f.Diagnostics, want) {
+		t.Errorf("missing diagnostic %q; got %v", want, messages(f.Diagnostics))
+	}
+
+	nav, ok := f.Lookup("navigation")
+	if !ok {
+		t.Fatal("navigation not found")
+	}
+	if !nav.Selected || nav.Mode != ModeStatic || nav.Time != TimeEarly {
+		t.Errorf("the rest of the line was not read: %+v", nav)
+	}
+}
+
+// A configuration states a switch for every feature, so an entry that states
+// none is incomplete; it is read as `false` and reported.
+func TestParseWarnsOnAMissingSwitch(t *testing.T) {
+	f := Parse("navigation {static early}\n")
+
+	want := `feature "navigation" is neither "true" nor "false"; write one, as in "navigation false"`
+	if got := Analyze(f); !hasMessage(got, want) {
+		t.Errorf("missing diagnostic %q; got %v", want, messages(got))
 	}
 }
 
@@ -263,8 +298,8 @@ func TestParseErrors(t *testing.T) {
 	}{
 		{
 			name: "root feature with a type",
-			src:  "navigation: node {static early}\n",
-			want: `the root feature "navigation" takes no type or binding, found "node"`,
+			src:  "navigation: flag {static early}\n",
+			want: `the root feature "navigation" takes no type or binding, found "flag"`,
 		},
 		{
 			name: "old header form",
@@ -273,72 +308,72 @@ func TestParseErrors(t *testing.T) {
 		},
 		{
 			name: "old configuration header",
-			src:  "feature_config:\n    navigation *{static early}\n",
+			src:  "feature_config:\n    navigation true {static early}\n",
 			want: `a configuration no longer takes a header: delete this line and start with its first entry`,
 		},
 		{
 			name: "missing type",
 			src:  "M:\n    nav:\n",
-			want: `expected a type (bool, bool_array, double, double_array, int, int_array, node, string, string_array) after ":"`,
+			want: `expected a type (bool, bool_array, double, double_array, flag, int, int_array, string, string_array) after ":"`,
 		},
 		{
 			name: "unknown type",
 			src:  "M:\n    nav : widget {static early}\n",
-			want: `unknown type "widget": expected one of bool, bool_array, double, double_array, int, int_array, node, string, string_array`,
+			want: `unknown type "widget": expected one of bool, bool_array, double, double_array, flag, int, int_array, string, string_array`,
 		},
 		{
-			name: "node without bindings",
-			src:  "M:\n    nav : node\n",
-			want: `node "nav" must declare its bindings, as in "{static early}"`,
+			name: "flag without bindings",
+			src:  "M:\n    nav : flag\n",
+			want: `flag "nav" must declare its bindings, as in "{static early}"`,
 		},
 		{
 			name: "unknown binding word",
-			src:  "M:\n    nav : node {static sometimes}\n",
+			src:  "M:\n    nav : flag {static sometimes}\n",
 			want: `unknown binding "sometimes": expected static, dynamic, early or late`,
 		},
 		{
 			name: "missing binding time",
-			src:  "M:\n    nav : node {static}\n",
+			src:  "M:\n    nav : flag {static}\n",
 			want: `feature "nav" has no binding time (early|late)`,
 		},
 		{
 			name: "empty bindings",
-			src:  "M:\n    nav : node {}\n",
+			src:  "M:\n    nav : flag {}\n",
 			want: `expected a binding mode (static|dynamic) and a binding time (early|late) in "{}"`,
 		},
 		{
 			name: "unclosed bindings",
-			src:  "M:\n    nav : node {static early\n",
+			src:  "M:\n    nav : flag {static early\n",
 			want: `unclosed "{" in feature "nav"`,
 		},
 		{
 			name: "missing colon",
-			src:  "M:\n    nav node {static early}\n",
-			want: `expected ":" after feature "nav", found "node"`,
+			src:  "M:\n    nav flag {static early}\n",
+			want: `expected ":" after feature "nav", found "flag"`,
 		},
 		{
 			name: "duplicate feature",
-			src:  "M:\n    nav : node {static early}\n    nav : node {static early}\n",
+			src:  "M:\n    nav : flag {static early}\n    nav : flag {static early}\n",
 			want: `feature "nav" is already declared on line 2`,
 		},
 		{
 			name: "two modes",
-			src:  "M:\n    nav : node {static dynamic}\n",
+			src:  "M:\n    nav : flag {static dynamic}\n",
 			want: `binding mode is already "static", found "dynamic"`,
 		},
 		{
 			name: "empty value",
-			src:  "M:\n    a : node {static early}\n        n : double ()\n",
+			src:  "M:\n    a : flag {static early}\n        n : double ()\n",
 			want: `expected a value in "()"`,
 		},
 		{
 			name: "unclosed value",
-			src:  "M:\n    a : node {static early}\n        n : double (1\n",
+			src:  "M:\n    a : flag {static early}\n        n : double (1\n",
 			want: `unclosed "(" in feature "n"`,
 		},
 		{
 			name: "junk after the type",
-			src:  "M:\n    nav : node static early\n",
+			src:  "M:\n    nav : flag static early\n",
 			want: `unexpected "static" after the type of "nav"; bindings go in "{}", a value in "()", a validator is written as "bounds<0.0, 3.0>", and "?" marks it optional`,
 		},
 	} {
@@ -352,7 +387,7 @@ func TestParseErrors(t *testing.T) {
 }
 
 func TestParseRecoversAfterBadLine(t *testing.T) {
-	src := "M:\n    broken\n    good : node {static early}\n"
+	src := "M:\n    broken\n    good : flag {static early}\n"
 
 	f := Parse(src)
 
@@ -362,8 +397,8 @@ func TestParseRecoversAfterBadLine(t *testing.T) {
 }
 
 func TestParseSiblingIndentationMismatch(t *testing.T) {
-	src := "M:\n    a : node {static early}\n" +
-		"        b : node {static early}\n      c : node {static early}\n"
+	src := "M:\n    a : flag {static early}\n" +
+		"        b : flag {static early}\n      c : flag {static early}\n"
 
 	f := Parse(src)
 
@@ -373,9 +408,9 @@ func TestParseSiblingIndentationMismatch(t *testing.T) {
 }
 
 func TestTokenizeAdjacentPunctuation(t *testing.T) {
-	toks := tokenize("    xor navigation : node {static early} ?")
+	toks := tokenize("    xor navigation : flag {static early} ?")
 
-	want := []string{"xor", "navigation", ":", "node", "{", "static", "early", "}", "?"}
+	want := []string{"xor", "navigation", ":", "flag", "{", "static", "early", "}", "?"}
 	if len(toks) != len(want) {
 		t.Fatalf("got %d tokens %v, want %d", len(toks), texts(toks), len(want))
 	}
@@ -415,7 +450,7 @@ func TestTokenizeNegatedConstraint(t *testing.T) {
 }
 
 func TestColumnsAreUTF16Units(t *testing.T) {
-	f := Parse("M:\n    \U0001F680ab : node {static early}\n")
+	f := Parse("M:\n    \U0001F680ab : flag {static early}\n")
 
 	ft, ok := f.Lookup("\U0001F680ab")
 	if !ok {
@@ -440,8 +475,8 @@ func TestIndentOfCountsTabs(t *testing.T) {
 func TestParseMixedIndentationFromTheSpec(t *testing.T) {
 	// `vel_max` is written with four spaces then a tab, which must land it
 	// beside `to_loading` rather than beneath it.
-	src := "M:\n    xor navigation : node {static early} ?\n" +
-		"    \tvel_max : double (1.5)\n        to_loading : node {dynamic late}\n"
+	src := "M:\n    xor navigation : flag {static early} ?\n" +
+		"    \tvel_max : double (1.5)\n        to_loading : flag {dynamic late}\n"
 
 	f := Parse(src)
 
@@ -523,7 +558,7 @@ func TestValidatorNamedForms(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        p : double (1.0) " + c.src + "\n")
+		f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        p : double (1.0) " + c.src + "\n")
 		vs := f.TopLevel()[0].Children[0].Validators
 
 		if len(vs) != 1 {
@@ -546,7 +581,7 @@ func TestValidatorNamedForms(t *testing.T) {
 // A validator taking no arguments has a form, which the bracket-only syntax
 // could not express at all.
 func TestValidatorWithNoArguments(t *testing.T) {
-	f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        p : string (a) not_empty<>\n")
+	f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        p : string (a) not_empty<>\n")
 	vs := f.TopLevel()[0].Children[0].Validators
 
 	if len(vs) != 1 || vs[0].Kind != ValidatorNotEmpty {
@@ -560,7 +595,7 @@ func TestValidatorWithNoArguments(t *testing.T) {
 // Several validators may be written one after another, which the library
 // applies in turn.
 func TestValidatorSeveralOnOneParameter(t *testing.T) {
-	f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n" +
+	f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n" +
 		"        p : string (autonomous) not_empty<> size_gt<2> size_lt<20>\n")
 	vs := f.TopLevel()[0].Children[0].Validators
 
@@ -586,7 +621,7 @@ func TestValidatorRetiredFormsAreReported(t *testing.T) {
 	}
 
 	for entry, want := range cases {
-		f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        p : " + entry + "\n")
+		f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        p : " + entry + "\n")
 
 		if !hasMessage(f.Diagnostics, want) {
 			t.Errorf("%s: missing %q; got %v", entry, want, messages(f.Diagnostics))
@@ -595,7 +630,7 @@ func TestValidatorRetiredFormsAreReported(t *testing.T) {
 }
 
 func TestValidatorUnknownNameSuggests(t *testing.T) {
-	f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        p : double (1.0) size_greater<2>\n")
+	f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        p : double (1.0) size_greater<2>\n")
 
 	want := `there is no validator called "size_greater"; did you mean "size_gt"?`
 	if !hasMessage(f.Diagnostics, want) {
@@ -611,7 +646,7 @@ func TestValidatorArityIsChecked(t *testing.T) {
 	}
 
 	for src, want := range cases {
-		f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        p : double (1.0) " + src + "\n")
+		f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        p : double (1.0) " + src + "\n")
 
 		if !hasMessage(f.Diagnostics, want) {
 			t.Errorf("%s: missing %q; got %v", src, want, messages(f.Diagnostics))
@@ -620,7 +655,7 @@ func TestValidatorArityIsChecked(t *testing.T) {
 }
 
 func TestValidatorRepeatedKindIsReported(t *testing.T) {
-	f := Parse("RB-1-BASE:\n    demo : node {dynamic late}\n        p : double (1.0) gt<0.0> gt<1.0>\n")
+	f := Parse("RB-1-BASE:\n    demo : flag {dynamic late}\n        p : double (1.0) gt<0.0> gt<1.0>\n")
 
 	want := `feature "p" already declares gt<>`
 	if !hasMessage(f.Diagnostics, want) {
@@ -632,7 +667,7 @@ func TestValidatorRepeatedKindIsReported(t *testing.T) {
 // a constraint sits beneath its feature.
 func TestValidatorOnItsOwnLine(t *testing.T) {
 	f := Parse(`RB-1-BASE:
-    demo : node {dynamic late}
+    demo : flag {dynamic late}
         p : string ("autonomous")
             one_of<"autonomous", "manual">
         q : double (1.5)
@@ -657,9 +692,9 @@ func TestValidatorOnItsOwnLine(t *testing.T) {
 func TestValidatorLineNeedsAParameterAbove(t *testing.T) {
 	cases := map[string]string{
 		// Not indented past the parameter it would belong to.
-		"RB-1-BASE:\n    demo : node {dynamic late}\n        p : double (1.0)\n        gt<0.0>\n": `a validator on its own line belongs to the parameter above it: indent it past "p"`,
-		// A node does not carry validators.
-		"RB-1-BASE:\n    demo : node {dynamic late}\n        inner : node {dynamic late}\n            gt<0.0>\n": "a node cannot carry a validator; only a parameter constrains its own value",
+		"RB-1-BASE:\n    demo : flag {dynamic late}\n        p : double (1.0)\n        gt<0.0>\n": `a validator on its own line belongs to the parameter above it: indent it past "p"`,
+		// A flag does not carry validators.
+		"RB-1-BASE:\n    demo : flag {dynamic late}\n        inner : flag {dynamic late}\n            gt<0.0>\n": "a flag cannot carry a validator; only a parameter constrains its own value",
 	}
 
 	for src, want := range cases {
@@ -667,5 +702,25 @@ func TestValidatorLineNeedsAParameterAbove(t *testing.T) {
 		if !hasMessage(f.Diagnostics, want) {
 			t.Errorf("missing %q; got %v", want, messages(f.Diagnostics))
 		}
+	}
+}
+
+// The switch words are the boolean literals, which a `bool` parameter's own
+// value is written with too. A value is parenthesised and a switch is not, so
+// an entry can carry both without either being read as the other.
+func TestParseBoolValueAfterASwitch(t *testing.T) {
+	f := Parse("enabled false (true)\n")
+
+	ft, ok := f.Lookup("enabled")
+	if !ok {
+		t.Fatal("enabled not found")
+	}
+	if ft.Selected || ft.MarkerText != "false" {
+		t.Errorf("Selected = %v, MarkerText = %q, want false and \"false\"",
+			ft.Selected, ft.MarkerText)
+	}
+	if !ft.HasDefault || ft.DefaultText() != "true" {
+		t.Errorf("HasDefault = %v, DefaultText = %q, want true and \"true\"",
+			ft.HasDefault, ft.DefaultText())
 	}
 }

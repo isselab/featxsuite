@@ -8,8 +8,13 @@
   <maintainer email="jude.gyimah87@gmail.com">Jude Gyimah</maintainer>
   <license>Apache-2.0</license>
 
-  <depend>rclpy_components</depend>
-  <exec_depend>ros2component</exec_depend>
+  <!-- A feature's implementation is found among the registered plugins, and
+       py_pluginlib is what reads the Python ones -->
+  <depend>py_pluginlib</depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>rcl_interfaces</exec_depend>
+  <exec_depend>ros2param</exec_depend>
+  <exec_depend>ros2node</exec_depend>
   <exec_depend>ros2cli</exec_depend>
   <exec_depend>python3-setuptools</exec_depend>
 

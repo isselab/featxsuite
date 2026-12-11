@@ -23,9 +23,10 @@ func Analyze(f *File) []Diagnostic {
 
 		switch f.Kind {
 		case KindModel:
-			if ft.Selected {
+			if ft.HasMarker && !ft.Optional {
 				add(SeverityError, ft.MarkerRange,
-					"%q selects a feature, which belongs in a feature configuration, not a model", "*")
+					"%q switches a feature, which belongs in a feature configuration, not a model",
+					ft.MarkerText)
 			}
 
 			if ft.Grouping != GroupNone {
@@ -37,7 +38,7 @@ func Analyze(f *File) []Diagnostic {
 				switch {
 				case ft.Type.IsValue():
 					add(SeverityError, ft.GroupingRange,
-						"a %s parameter cannot carry %q: only a node groups children",
+						"a %s parameter cannot carry %q: only a flag groups children",
 						ft.Type, ft.Grouping)
 				case len(ft.Children) == 0:
 					add(SeverityError, ft.GroupingRange,
@@ -52,7 +53,17 @@ func Analyze(f *File) []Diagnostic {
 			if ft.Optional {
 				add(SeverityWarning, ft.MarkerRange,
 					"%q declares a feature optional, which belongs in a feature model; use %q to select it",
-					"?", "*")
+					"?", "true")
+			}
+
+			// A configuration says of every feature whether it is switched on,
+			// so an entry that says neither is incomplete rather than off by
+			// default. It is read as `false` so the rest of the document can
+			// still be checked.
+			if !ft.HasMarker {
+				add(SeverityWarning, ft.NameRange,
+					"feature %q is neither %q nor %q; write one, as in %q",
+					ft.Name, "true", "false", ft.Name+" false")
 			}
 
 			if ft.Grouping != GroupNone {
@@ -91,27 +102,27 @@ func checkShape(kind Kind, ft *Feature) []Diagnostic {
 		return out
 	}
 
-	if ft.Type == TypeNode {
+	if ft.Type == TypeFlag {
 		if ft.HasDefault {
 			add(SeverityError, ft.DefaultRange,
-				"a node has no value of its own; %q belongs on a parameter", "()")
+				"a flag has no value of its own; %q belongs on a parameter", "()")
 		}
 		return append(out, checkValidator(ft)...)
 	}
 
-	// A value feature is a parameter of the node enclosing it, so it cannot
+	// A value feature is a parameter of the flag enclosing it, so it cannot
 	// hold features itself.
 	if len(ft.Children) > 0 {
 		add(SeverityError, ft.TypeRange,
-			"%q is a %s and cannot contain features; only a node can", ft.Name, ft.Type)
+			"%q is a %s and cannot contain features; only a flag can", ft.Name, ft.Type)
 	}
 
 	// A configuration is a flat list, so only a model says anything by where
-	// a value feature sits. The root is not a node, so a parameter directly
+	// a value feature sits. The root is not a flag, so a parameter directly
 	// beneath it has nothing to be bound with.
-	if kind == KindModel && ft.BindingNode() == nil {
+	if kind == KindModel && ft.BindingOwner() == nil {
 		add(SeverityWarning, ft.TypeRange,
-			"%q is a %s but no enclosing node is bound with it", ft.Name, ft.Type)
+			"%q is a %s but no enclosing flag is bound with it", ft.Name, ft.Type)
 	}
 
 	// A configuration that omits the value is taking the model's default, so
@@ -261,7 +272,7 @@ func checkValidator(ft *Feature) []Diagnostic {
 
 // checkValidatorsTogether reports validators that cannot all hold at once, or
 // that say the same thing twice over, so a parameter no value can satisfy is
-// caught before a node refuses every value it is given.
+// caught before a feature refuses every value it is given.
 func checkValidatorsTogether(ft *Feature) []Diagnostic {
 	out := checkBoundsIsAlone(ft)
 	out = append(out, checkEnumerationIsAlone(ft)...)
@@ -803,12 +814,12 @@ func CrossCheck(cfg, model *File) []Diagnostic {
 		}
 
 		// Whether an entry should carry a binding follows from the type the
-		// model gave it: a node is bound, a parameter is bound with its node.
+		// model gave it: a flag is bound, a parameter is bound with its flag.
 		switch {
-		case declared.Type == TypeNode && !entry.HasBindings:
+		case declared.Type == TypeFlag && !entry.HasBindings:
 			add(SeverityError, entry.NameRange,
-				"node %q must be configured with a binding, as in %q",
-				entry.Name, entry.Name+" *{"+declared.Binding()+"}")
+				"flag %q must be configured with a binding, as in %q",
+				entry.Name, entry.Name+" true {"+declared.Binding()+"}")
 
 		case declared.Type.IsValue() && entry.HasBindings:
 			add(SeverityError, entry.ModeRange,
@@ -858,7 +869,7 @@ func CrossCheck(cfg, model *File) []Diagnostic {
 }
 
 // checkParameters propagates selection to typed parameters: a parameter is
-// part of the node it belongs to, so selecting the node selects it too.
+// part of the flag it belongs to, so selecting the flag selects it too.
 func checkParameters(cfg, model *File) []Diagnostic {
 	var out []Diagnostic
 
@@ -990,7 +1001,7 @@ func checkAlternatives(cfg, model *File) []Diagnostic {
 		var selected []*Feature
 		for _, child := range declared.Children {
 			// A typed parameter is not an alternative: its selection follows
-			// from its node's, so counting it would make every xor group
+			// from its flag's, so counting it would make every xor group
 			// unsatisfiable the moment the group itself is selected.
 			if child.Type.IsValue() {
 				continue

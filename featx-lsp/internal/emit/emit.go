@@ -25,7 +25,7 @@ func Model(f *ftx.File) ([]byte, error) {
 	// The outer object keeps the name "root" because Configurator.traverseModel
 	// tests for that exact string when deciding what the parent feature is.
 	// The model's own root name travels alongside it instead.
-	root := model{Name: "root", ModelName: f.ModelName, Sub: []node{}}
+	root := model{Name: "root", ModelName: f.ModelName, Sub: []declaration{}}
 	for _, ft := range f.TopLevel() {
 		root.Sub = append(root.Sub, feature(ft))
 	}
@@ -56,14 +56,14 @@ func Config(f *ftx.File) ([]byte, error) {
 
 // model is the outermost object of features.json.
 type model struct {
-	Name      string `json:"name"`
-	ModelName string `json:"modelName,omitempty"`
-	Sub       []node `json:"sub"`
+	Name      string        `json:"name"`
+	ModelName string        `json:"modelName,omitempty"`
+	Sub       []declaration `json:"sub"`
 }
 
-// node mirrors one object in features.json. Field order follows the
+// declaration mirrors one object in features.json. Field order follows the
 // hand-written file so that generated and existing output diff cleanly.
-type node struct {
+type declaration struct {
 	Name       string `json:"name"`
 	Type       string `json:"type,omitempty"`
 	IsOptional *bool  `json:"isOptional,omitempty"`
@@ -91,7 +91,7 @@ type node struct {
 	BindingTimeAllowed string `json:"bindingTimeAllowed,omitempty"`
 	BindingModeAllowed string `json:"bindingModeAllowed,omitempty"`
 
-	Sub []node `json:"sub,omitempty"`
+	Sub []declaration `json:"sub,omitempty"`
 }
 
 type configs struct {
@@ -107,10 +107,10 @@ type entry struct {
 	BindingMode string `json:"bindingMode,omitempty"`
 }
 
-func feature(ft *ftx.Feature) node {
+func feature(ft *ftx.Feature) declaration {
 	optional := ft.Optional
 
-	n := node{
+	n := declaration{
 		Name:               ft.Name,
 		Type:               ft.Type.String(),
 		IsOptional:         &optional,

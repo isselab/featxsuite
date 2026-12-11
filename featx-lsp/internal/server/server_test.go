@@ -15,10 +15,10 @@ import (
 )
 
 const modelSrc = `RB-1-BASE:
-    xor navigation : node {static early} ?
-        to_loading : node {dynamic late}
-        to_delivery : node {dynamic late}
-    boot : node {static late}
+    xor navigation : flag {static early} ?
+        to_loading : flag {dynamic late}
+        to_delivery : flag {dynamic late}
+    boot : flag {static late}
 `
 
 // session scripts a client: it frames the given messages, runs the server to
@@ -138,7 +138,7 @@ func TestDidOpenPublishesSyntaxDiagnostics(t *testing.T) {
 	uri := "file:///tmp/features.ftx"
 
 	s := newSession()
-	s.open(t, uri, "M:\n    nav : node {static}\n")
+	s.open(t, uri, "M:\n    nav : flag {static}\n")
 
 	diags := diagnosticsFor(t, s.run(t), uri)
 
@@ -151,11 +151,11 @@ func TestDidChangeRepublishes(t *testing.T) {
 	uri := "file:///tmp/features.ftx"
 
 	s := newSession()
-	s.open(t, uri, "M:\n    nav : node {static}\n")
+	s.open(t, uri, "M:\n    nav : flag {static}\n")
 	s.notify(t, "textDocument/didChange", lsp.DidChangeTextDocumentParams{
 		TextDocument: lsp.VersionedTextDocumentIdentifier{URI: uri, Version: 2},
 		ContentChanges: []lsp.TextDocumentContentChangeEvent{
-			{Text: "M:\n    nav: node {static early}\n"},
+			{Text: "M:\n    nav: flag {static early}\n"},
 		},
 	})
 
@@ -174,7 +174,7 @@ func TestDidCloseClearsDiagnostics(t *testing.T) {
 	uri := "file:///tmp/features.ftx"
 
 	s := newSession()
-	s.open(t, uri, "M:\n    nav : node {static}\n")
+	s.open(t, uri, "M:\n    nav : flag {static}\n")
 	s.notify(t, "textDocument/didClose", lsp.DidCloseTextDocumentParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
 	})
@@ -196,10 +196,10 @@ func TestCrossFileDiagnostics(t *testing.T) {
 
 	configPath := filepath.Join(dir, "configs.ftx")
 	configSrc := "" +
-		"    navigation *{dynamic early}\n" +
-		"    to_loading *{dynamic late}\n" +
-		"    to_delivery *{dynamic late}\n" +
-		"    nonsense {static late}\n"
+		"    navigation true {dynamic early}\n" +
+		"    to_loading true {dynamic late}\n" +
+		"    to_delivery true {dynamic late}\n" +
+		"    nonsense false {static late}\n"
 
 	if err := os.WriteFile(configPath, []byte(configSrc), 0o644); err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestHoverShowsModelDeclaration(t *testing.T) {
 	}
 
 	configPath := filepath.Join(dir, "configs.ftx")
-	configSrc := "navigation *{static early}\n"
+	configSrc := "navigation true {static early}\n"
 	uri := pathToURI(configPath)
 
 	s := newSession()
@@ -266,7 +266,7 @@ func TestDefinitionJumpsToTheModel(t *testing.T) {
 	uri := pathToURI(configPath)
 
 	s := newSession()
-	s.open(t, uri, "to_loading {dynamic late}\n")
+	s.open(t, uri, "to_loading false {dynamic late}\n")
 
 	id := s.request(t, "textDocument/definition", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
@@ -331,7 +331,7 @@ func TestFormattingReturnsAnEdit(t *testing.T) {
 	uri := "file:///tmp/features.ftx"
 
 	s := newSession()
-	s.open(t, uri, "M:\n  nav   :  node{static   early}\n")
+	s.open(t, uri, "M:\n  nav   :  flag{static   early}\n")
 
 	id := s.request(t, "textDocument/formatting", lsp.DocumentFormattingParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
@@ -343,7 +343,7 @@ func TestFormattingReturnsAnEdit(t *testing.T) {
 	if len(edits) != 1 {
 		t.Fatalf("len(edits) = %d, want 1", len(edits))
 	}
-	if want := "M:\n    nav : node {static early}\n"; edits[0].NewText != want {
+	if want := "M:\n    nav : flag {static early}\n"; edits[0].NewText != want {
 		t.Errorf("NewText = %q, want %q", edits[0].NewText, want)
 	}
 }
@@ -352,7 +352,7 @@ func TestFormattingRefusesBrokenDocument(t *testing.T) {
 	uri := "file:///tmp/features.ftx"
 
 	s := newSession()
-	s.open(t, uri, "M:\n    nav : node {static}\n")
+	s.open(t, uri, "M:\n    nav : flag {static}\n")
 
 	id := s.request(t, "textDocument/formatting", lsp.DocumentFormattingParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
@@ -383,7 +383,7 @@ func TestCompletionOffersTypesAfterColon(t *testing.T) {
 
 	labels := labelsOf(list.Items)
 
-	for _, want := range []string{"node", "bool", "int", "double", "string",
+	for _, want := range []string{"flag", "bool", "int", "double", "string",
 		"bool_array", "int_array", "double_array", "string_array"} {
 		if !contains(labels, want) {
 			t.Errorf("labels = %v, want %q", labels, want)
@@ -396,7 +396,7 @@ func TestCompletionOffersTypesAfterColon(t *testing.T) {
 
 func TestCompletionOffersBindingsInsideBraces(t *testing.T) {
 	uri := "file:///tmp/features.ftx"
-	src := "M:\n    nav : node {static \n"
+	src := "M:\n    nav : flag {static \n"
 
 	s := newSession()
 	s.open(t, uri, src)
@@ -404,7 +404,7 @@ func TestCompletionOffersBindingsInsideBraces(t *testing.T) {
 	// Inside the braces, where a binding time is still missing.
 	id := s.request(t, "textDocument/completion", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
-		Position:     lsp.Position{Line: 1, Character: len("    nav : node {static ")},
+		Position:     lsp.Position{Line: 1, Character: len("    nav : flag {static ")},
 	})
 
 	var list lsp.CompletionList
@@ -418,7 +418,7 @@ func TestCompletionOffersBindingsInsideBraces(t *testing.T) {
 	if contains(labels, "static") || contains(labels, "dynamic") {
 		t.Errorf("labels = %v, should not re-offer a mode that is already set", labels)
 	}
-	if contains(labels, "node") {
+	if contains(labels, "flag") {
 		t.Errorf("labels = %v: a type is not legal inside the braces", labels)
 	}
 }
@@ -445,7 +445,7 @@ func TestCompletionOffersFeatureNamesInsideAConstraint(t *testing.T) {
 	if !contains(labels, "to_loading") || !contains(labels, "boot") {
 		t.Errorf("labels = %v, want the model's own feature names", labels)
 	}
-	if contains(labels, "node") {
+	if contains(labels, "flag") {
 		t.Errorf("labels = %v: a type is not a constraint operand", labels)
 	}
 }
@@ -481,7 +481,7 @@ func TestCompletionOffersUnconfiguredFeatures(t *testing.T) {
 	uri := pathToURI(configPath)
 
 	s := newSession()
-	s.open(t, uri, "navigation *{static early}\n\n")
+	s.open(t, uri, "navigation true {static early}\n\n")
 
 	id := s.request(t, "textDocument/completion", lsp.TextDocumentPositionParams{
 		TextDocument: lsp.TextDocumentIdentifier{URI: uri},

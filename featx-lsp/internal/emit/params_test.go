@@ -8,7 +8,7 @@ import (
 )
 
 const paramModel = `RB-1-BASE:
-    nav : node {dynamic late}
+    nav : flag {dynamic late}
         vel_max : double (1.5) bounds<0.0, 3.0>
         vel_min : double (1.0) gt_eq<0.0>
         tolerance : double (-0.01) lt_eq<0.0>
@@ -17,9 +17,9 @@ const paramModel = `RB-1-BASE:
         retries : int (3)
         verbose : bool (true)
         label : string (fast) one_of<slow, fast>
-    base : node {static early}
+    base : flag {static early}
         timeout : double (0.5)
-    plain : node {static early}
+    plain : flag {static early}
 `
 
 func render(t *testing.T, src string) map[string]string {
@@ -32,26 +32,26 @@ func render(t *testing.T, src string) map[string]string {
 
 	out := make(map[string]string, len(specs))
 	for _, s := range specs {
-		out[s.Node] = string(s.YAML)
+		out[s.Feature] = string(s.YAML)
 	}
 	return out
 }
 
-// TestParamsOnePerNodeWithParameters: a node with no parameters produces no
+// TestParamsOnePerFlagWithParameters: a flag with no parameters produces no
 // file, since generate_parameter_library would have nothing to generate.
-func TestParamsOnePerNodeWithParameters(t *testing.T) {
+func TestParamsOnePerFlagWithParameters(t *testing.T) {
 	got := render(t, paramModel)
 
 	if len(got) != 2 {
 		t.Fatalf("rendered %d file(s) %v, want nav and base", len(got), keys(got))
 	}
-	for _, node := range []string{"nav", "base"} {
-		if _, ok := got[node]; !ok {
-			t.Errorf("no spec for %q", node)
+	for _, flag := range []string{"nav", "base"} {
+		if _, ok := got[flag]; !ok {
+			t.Errorf("no spec for %q", flag)
 		}
 	}
 	if _, ok := got["plain"]; ok {
-		t.Error("a node with no parameters should produce no spec")
+		t.Error("a flag with no parameters should produce no spec")
 	}
 }
 
@@ -102,28 +102,28 @@ func TestParamsTypesAndValues(t *testing.T) {
 }
 
 // TestParamsReadOnlyFollowsBindingMode is the substantive mapping: a static
-// node cannot be rebound, so neither can its parameters.
+// flag cannot be rebound, so neither can its parameters.
 func TestParamsReadOnlyFollowsBindingMode(t *testing.T) {
 	got := render(t, paramModel)
 
 	if !strings.Contains(got["nav"], "read_only: false") {
-		t.Errorf("a dynamic node's parameters must stay reconfigurable:\n%s", got["nav"])
+		t.Errorf("a dynamic flag's parameters must stay reconfigurable:\n%s", got["nav"])
 	}
 	if !strings.Contains(got["base"], "read_only: true") {
-		t.Errorf("a static node's parameters must be read-only:\n%s", got["base"])
+		t.Errorf("a static flag's parameters must be read-only:\n%s", got["base"])
 	}
 }
 
 // Both values are written out. Leaving the false case to the generator's
 // default would make a specification silent about something the model states.
 func TestParamsReadOnlyIsAlwaysStated(t *testing.T) {
-	for node, spec := range render(t, paramModel) {
+	for flag, spec := range render(t, paramModel) {
 		params := strings.Count(spec, "\n    type: ")
 		stated := strings.Count(spec, "\n    read_only: ")
 
 		if params != stated {
 			t.Errorf("%s: %d parameter(s) but %d read_only line(s):\n%s",
-				node, params, stated, spec)
+				flag, params, stated, spec)
 		}
 	}
 }
@@ -136,12 +136,12 @@ func TestParamsDescriptionIsBlank(t *testing.T) {
 	}
 }
 
-func TestParamsNodeNameIsTheTopLevelKey(t *testing.T) {
+func TestParamsFlagNameIsTheTopLevelKey(t *testing.T) {
 	got := render(t, paramModel)
 
-	// The marker comes first; the node name is the first key.
+	// The marker comes first; the flag name is the first key.
 	if !strings.HasPrefix(got["nav"], Preamble+"nav:\n") {
-		t.Errorf("spec should open with the marker then the node name:\n%s", got["nav"])
+		t.Errorf("spec should open with the marker then the flag name:\n%s", got["nav"])
 	}
 }
 
@@ -158,7 +158,7 @@ func TestParamsMarksWhatItGenerated(t *testing.T) {
 }
 
 func TestParamsRejectsAConfiguration(t *testing.T) {
-	if _, err := Params(ftx.Parse("nav *{static early}\n")); err == nil {
+	if _, err := Params(ftx.Parse("nav true {static early}\n")); err == nil {
 		t.Error("Params accepted a configuration")
 	}
 }
@@ -174,68 +174,68 @@ func keys(m map[string]string) []string {
 // groupedModel writes a parameter at a choice point. The alternatives are the
 // nodes that run, so they are the ones that need it.
 const groupedModel = `RB-1-BASE:
-    xor navigation : node {static early} ?
+    xor navigation : flag {static early} ?
         vel_max : double (1.6) bounds<0.0, 3.0>
-        to_loading : node {dynamic late}
-        to_delivery : node {dynamic late}
-    shelf : node {static early} ?
+        to_loading : flag {dynamic late}
+        to_delivery : flag {dynamic late}
+    shelf : flag {static early} ?
         max_weight : double (50.0)
-        attach : node {dynamic late}
+        attach : flag {dynamic late}
 `
 
 func TestParamsGroupingHandsItsParametersToEachAlternative(t *testing.T) {
 	got := render(t, groupedModel)
 
-	for _, node := range []string{"to_loading", "to_delivery"} {
-		spec, ok := got[node]
+	for _, flag := range []string{"to_loading", "to_delivery"} {
+		spec, ok := got[flag]
 		if !ok {
-			t.Fatalf("no spec for alternative %q", node)
+			t.Fatalf("no spec for alternative %q", flag)
 		}
-		if !strings.Contains(spec, node+":") {
-			t.Errorf("%s spec is not keyed on the alternative:\n%s", node, spec)
+		if !strings.Contains(spec, flag+":") {
+			t.Errorf("%s spec is not keyed on the alternative:\n%s", flag, spec)
 		}
 		if !strings.Contains(spec, "vel_max:") {
-			t.Errorf("%s did not receive the grouping's parameter:\n%s", node, spec)
+			t.Errorf("%s did not receive the grouping's parameter:\n%s", flag, spec)
 		}
 	}
 }
 
 // A grouping does no work itself, so declaring the parameter there would put
-// it on a node the alternatives cannot read: ROS parameters belong to one node.
+// it on a flag the alternatives cannot read: ROS parameters belong to one flag.
 func TestParamsGroupingKeepsNothingForItself(t *testing.T) {
 	if spec, ok := render(t, groupedModel)["navigation"]; ok {
 		t.Errorf("the grouping declared parameters of its own:\n%s", spec)
 	}
 }
 
-// Only a grouping hands parameters down. A plain node is a worker that owns
+// Only a grouping hands parameters down. A plain flag is a worker that owns
 // what it declares, and its children own theirs.
-func TestParamsPlainNodeKeepsItsOwnParameters(t *testing.T) {
+func TestParamsPlainFlagKeepsItsOwnParameters(t *testing.T) {
 	got := render(t, groupedModel)
 
 	spec, ok := got["shelf"]
 	if !ok {
-		t.Fatal("a plain node did not keep its own parameter")
+		t.Fatal("a plain flag did not keep its own parameter")
 	}
 	if !strings.Contains(spec, "max_weight:") {
 		t.Errorf("shelf lost its parameter:\n%s", spec)
 	}
 	if _, ok := got["attach"]; ok {
-		t.Error("a plain node's parameter was handed to its child")
+		t.Error("a plain flag's parameter was handed to its child")
 	}
 }
 
-// read_only describes the node that received the parameter, not where it was
+// read_only describes the flag that received the parameter, not where it was
 // written: an alternative bound dynamically stays reconfigurable even though
 // the grouping above it is static.
-func TestParamsReadOnlyFollowsTheReceivingNode(t *testing.T) {
+func TestParamsReadOnlyFollowsTheReceivingFlag(t *testing.T) {
 	got := render(t, groupedModel)
 
 	if !strings.Contains(got["to_loading"], "read_only: false") {
 		t.Errorf("a dynamically bound alternative was not left reconfigurable:\n%s", got["to_loading"])
 	}
 	if !strings.Contains(got["shelf"], "read_only: true") {
-		t.Errorf("a statically bound node was not marked read_only:\n%s", got["shelf"])
+		t.Errorf("a statically bound flag was not marked read_only:\n%s", got["shelf"])
 	}
 }
 
@@ -246,14 +246,14 @@ func TestParamsEnclosingNamesWhereToLookForAPackage(t *testing.T) {
 	}
 
 	for _, s := range specs {
-		switch s.Node {
+		switch s.Feature {
 		case "to_loading", "to_delivery":
-			// An alternative is a component inside the grouping's package.
+			// An alternative is a plugin inside the grouping's package.
 			if len(s.Enclosing) == 0 || s.Enclosing[0] != "navigation" {
-				t.Errorf("%s: Enclosing = %v, want navigation first", s.Node, s.Enclosing)
+				t.Errorf("%s: Enclosing = %v, want navigation first", s.Feature, s.Enclosing)
 			}
 		case "shelf":
-			// A top-level node sits under nothing.
+			// A top-level flag sits under nothing.
 			if len(s.Enclosing) != 0 {
 				t.Errorf("shelf: Enclosing = %v, want empty", s.Enclosing)
 			}
@@ -265,7 +265,7 @@ func TestParamsEnclosingNamesWhereToLookForAPackage(t *testing.T) {
 // keeps them rather than dropping them without a word.
 func TestParamsGroupingWithNoAlternativesKeepsItsParameters(t *testing.T) {
 	got := render(t, `RB-1-BASE:
-    xor orphan : node {static early} ?
+    xor orphan : flag {static early} ?
         stray : double (1.0)
 `)
 
@@ -280,7 +280,7 @@ func TestParamsGroupingWithNoAlternativesKeepsItsParameters(t *testing.T) {
 
 // exclusiveModel exercises every combination of open and closed ends.
 const exclusiveModel = `RB-1-BASE:
-    demo : node {dynamic late}
+    demo : flag {dynamic late}
         at_least : double (1.0) gt_eq<0.0>
         more_than : double (1.0) gt<0.0>
         at_most : double (1.0) lt_eq<3.0>
@@ -349,7 +349,7 @@ func TestParamsClosedRangeStillUsesBounds(t *testing.T) {
 // thing; quoting it twice would put the quotes in the generated default.
 func TestParamsStringDefaultIsQuotedOnce(t *testing.T) {
 	got := render(t, `RB-1-BASE:
-    demo : node {dynamic late}
+    demo : flag {dynamic late}
         bare : string (autonomous)
         quoted : string ("autonomous")
 `)["demo"]

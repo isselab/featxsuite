@@ -1,0 +1,46 @@
+# Which features belong to which nodes.
+#
+# A feature is a class, so it has to run on a node. This file says which one:
+# the node named here is where `featx load` brings the feature up, and the node
+# whose package is expected to implement it.
+#
+# Every flag in the feature model needs an entry. A class with no node has
+# nowhere to run, so `featx load` and `featx-lsp -lint -mapping` both refuse a
+# feature that is missing from this file rather than guessing a host for it.
+#
+# Parameters are not listed. A parameter is declared beneath its flag, on
+# whatever node that flag belongs to.
+#
+# Where a node is named after a feature, that feature is the first one bound
+# into it: compiled in behind its `#ifdef` when the binding is `static early`,
+# loaded like any other plugin otherwise. The rest are loaded into the same
+# node at runtime, which is what makes them siblings at all.
+
+nodes:
+  navigation:
+    - navigation
+    - to_loading
+    - to_delivery
+    - to_base
+
+  elevator:
+    - elevator
+    - lift
+    - drop
+
+  footprint:
+    - footprint
+    - circular
+    - square
+
+  shelf:
+    - shelf
+    - attach
+
+  localization:
+    - localization
+    - pose
+
+  py_plugin_executor:
+    - init_checks
+    - boot

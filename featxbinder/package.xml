@@ -3,7 +3,7 @@
 <package format="3">
   <name>featxbinder</name>
   <version>0.0.0</version>
-  <description>The binder for feature implementation</description>
+  <description>Hosts the features bound dynamically, as pluginlib plugins, and owns the featx::FeatureBase they implement</description>
   <author email="jude.gyimah87@gmail.com">Jude Gyimah</author>
   <maintainer email="jude.gyimah87@gmail.com">Jude Gyimah</maintainer>
   <license>Apache-2.0</license>
@@ -11,10 +11,13 @@
   <buildtool_depend>ament_cmake</buildtool_depend>
 
   <depend>rclcpp</depend>
-  <depend>rclcpp_components</depend>
+  <depend>pluginlib</depend>
+  <depend>rcl_interfaces</depend>
 
-  <!-- early.launch.py reads the configuration model through featxcli -->
+  <!-- early.launch.py reads the configuration model through featxcli, and
+       launches the Python host beside this package's own -->
   <exec_depend>featxcli</exec_depend>
+  <exec_depend>featxbinder_py</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

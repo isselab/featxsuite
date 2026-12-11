@@ -9,20 +9,20 @@ import (
 )
 
 const modelSrc = `RB-1-BASE:
-    xor navigation : node {static early} ?
-        to_loading : node {dynamic late}
+    xor navigation : flag {static early} ?
+        to_loading : flag {dynamic late}
             [square && attach]
-        to_base : node {dynamic late}
-    footprint : node {static early} ?
-        square : node {dynamic late}
+        to_base : flag {dynamic late}
+    footprint : flag {static early} ?
+        square : flag {dynamic late}
         radius : double (0.3)
-    attach : node {dynamic late}
+    attach : flag {dynamic late}
         ![to_base]
 `
 
-const configSrc = `navigation *{static early}
-to_loading {dynamic late}
-square *{dynamic late}
+const configSrc = `navigation true {static early}
+to_loading false {dynamic late}
+square true {dynamic late}
 `
 
 // decode parses emitted JSON into an untyped tree for inspection.
@@ -243,19 +243,19 @@ func TestModelCarriesTypeAndDefault(t *testing.T) {
 	}
 
 	nav := find(t, root, "navigation")
-	if nav["type"] != "node" {
-		t.Errorf("navigation type = %v, want node", nav["type"])
+	if nav["type"] != "flag" {
+		t.Errorf("navigation type = %v, want flag", nav["type"])
 	}
 	if _, present := nav["default"]; present {
-		t.Error("a node should not carry a default")
+		t.Error("a flag should not carry a default")
 	}
 }
 
 // TestModelRecordsDisjunction matters because the flat includes array cannot
 // express "one of", and the existing reader loads every element.
 func TestModelRecordsDisjunction(t *testing.T) {
-	src := "M:\n    a : node {static early}\n        [b || c]\n" +
-		"    b : node {static early}\n    c : node {static early}\n"
+	src := "M:\n    a : flag {static early}\n        [b || c]\n" +
+		"    b : flag {static early}\n    c : flag {static early}\n"
 
 	b, err := Model(ftx.Parse(src))
 	if err != nil {
@@ -278,7 +278,7 @@ func TestModelRecordsDisjunction(t *testing.T) {
 }
 
 func TestConfigCarriesNoTypeOrValue(t *testing.T) {
-	src := "a *{static early}\n"
+	src := "a true {static early}\n"
 
 	b, err := Config(ftx.Parse(src))
 	if err != nil {

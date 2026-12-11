@@ -6,19 +6,53 @@ import (
 	"testing"
 )
 
-// prefix builds an install prefix: components registered under a group, and
-// executables in lib/<pkg>/<pkg>.
-func prefix(t *testing.T, components map[string]string, executables ...string) string {
+// cppXML is how a package registers a C++ feature: a pluginlib description
+// file naming the class and the base it derives from.
+const cppXML = `<library path="lift">
+  <class name="elevator/Lift" type="featx_plugin::Lift"
+         base_class_type="featx::FeatureBase">
+    <description>Raises the shelf.</description>
+  </class>
+  <class name="elevator/Drop" type="featx_plugin::Drop"
+         base_class_type="featx::FeatureBase"/>
+</library>
+`
+
+// pyXML is the same for a feature written in Python, which py_pluginlib reads
+// in the same format with dotted names.
+const pyXML = `<library path="py_plugins.boot">
+  <class name="py_plugins/Boot" type="py_plugins.boot.Boot"
+         base_class_type="featxbinder_py.feature_base.FeatureBase"/>
+</library>
+`
+
+// prefix builds an install prefix. Each key of plugins is `<group>/<package>`,
+// and its value is the description file that package registers; executables
+// land in lib/<pkg>/<pkg>.
+func prefix(t *testing.T, plugins map[string]string, executables ...string) string {
 	t.Helper()
 
 	root := t.TempDir()
 
-	for group, body := range components {
-		dir := filepath.Join(root, "share", "ament_index", "resource_index", filepath.Dir(group))
+	for registration, body := range plugins {
+		group, pkg := filepath.Dir(registration), filepath.Base(registration)
+
+		// The description file itself, wherever the package installs it.
+		share := filepath.Join(root, "share", pkg)
+		if err := os.MkdirAll(share, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(share, "plugins.xml"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// The index entry, which only names it, relative to the prefix.
+		dir := filepath.Join(root, "share", "ament_index", "resource_index", group)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, filepath.Base(group)), []byte(body), 0o644); err != nil {
+		rel := filepath.Join("share", pkg, "plugins.xml")
+		if err := os.WriteFile(filepath.Join(dir, pkg), []byte(rel+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -34,6 +68,20 @@ func prefix(t *testing.T, components map[string]string, executables ...string) s
 	}
 
 	return root
+}
+
+// entryPoints registers a Python feature the other way py_pluginlib allows,
+// through setuptools rather than a description file.
+func entryPoints(t *testing.T, root, dist, body string) {
+	t.Helper()
+
+	dir := filepath.Join(root, "lib", "python3.10", "site-packages", dist+".dist-info")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "entry_points.txt"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestClassNameMatchesTheResolversConvention(t *testing.T) {
@@ -56,10 +104,10 @@ func TestClassNameMatchesTheResolversConvention(t *testing.T) {
 	}
 }
 
-func TestReadFindsComponentsInBothGroups(t *testing.T) {
+func TestReadFindsPluginsInBothGroups(t *testing.T) {
 	root := prefix(t, map[string]string{
-		"rclcpp_components/elevator":  "featx_plugin::Lift;lib/liblift.so\nfeatx_plugin::Drop;lib/libdrop.so\n",
-		"rclpy_components/py_plugins": "featx_plugin::Boot;py_plugins.boot:Boot\n",
+		GroupCPP + "/elevator":      cppXML,
+		GroupPython + "/py_plugins": pyXML,
 	})
 
 	index := Read([]string{root})
@@ -69,54 +117,108 @@ func TestReadFindsComponentsInBothGroups(t *testing.T) {
 		"Drop": {Package: "elevator", Group: GroupCPP},
 		"Boot": {Package: "py_plugins", Group: GroupPython},
 	} {
-		if got := index.Components[class]; got != want {
-			t.Errorf("Components[%q] = %+v, want %+v", class, got, want)
+		if got := index.Plugins[class]; got != want {
+			t.Errorf("Plugins[%q] = %+v, want %+v", class, got, want)
 		}
 	}
 }
 
-// Which group a class is in says which language implements it, and a feature
+// Which group a plugin is in says which language implements it, and a feature
 // bound at compile time can only be implemented in the one that compiles.
-func TestReadRecordsWhichGroupAClassCameFrom(t *testing.T) {
+func TestReadRecordsWhichGroupAPluginCameFrom(t *testing.T) {
 	root := prefix(t, map[string]string{
-		"rclcpp_components/cpp_pkg": "featx_plugin::Lift;lib/liblift.so\n",
-		"rclpy_components/py_pkg":   "featx_plugin::Detach;py_pkg.detach:Detach\n",
+		GroupCPP + "/cpp_pkg":   cppXML,
+		GroupPython + "/py_pkg": pyXML,
 	})
 
 	index := Read([]string{root})
 
-	if got := index.Components["Lift"].Group; got != GroupCPP {
+	if got := index.Plugins["Lift"].Group; got != GroupCPP {
 		t.Errorf("Lift group = %q, want %q", got, GroupCPP)
 	}
-	if got := index.Components["Detach"].Group; got != GroupPython {
-		t.Errorf("Detach group = %q, want %q", got, GroupPython)
+	if got := index.Plugins["Boot"].Group; got != GroupPython {
+		t.Errorf("Boot group = %q, want %q", got, GroupPython)
 	}
 }
 
 func TestReadDropsTheNamespace(t *testing.T) {
 	// A feature is resolved by class name, so a package may register under any
-	// namespace and still be found.
+	// namespace, and may give no lookup name at all, and still be found.
 	root := prefix(t, map[string]string{
-		"rclcpp_components/vendor": "some_other_ns::Hoist;lib/libhoist.so\n",
+		GroupCPP + "/vendor": `<library path="hoist">
+  <class type="some_other_ns::Hoist" base_class_type="featx::FeatureBase"/>
+</library>
+`,
 	})
 
-	if _, ok := Read([]string{root}).Components["Hoist"]; !ok {
+	if _, ok := Read([]string{root}).Plugins["Hoist"]; !ok {
 		t.Error("a class in an unexpected namespace was not found")
 	}
 }
 
-func TestReadSkipsCommentsAndMalformedLines(t *testing.T) {
+// A package may register plugins of several base classes in one file, and only
+// those deriving from featx's own are features.
+func TestReadIgnoresAnotherBaseClass(t *testing.T) {
 	root := prefix(t, map[string]string{
-		"rclpy_components/pkg": "# a comment\n\nfeatx_plugin::Good;pkg.mod:Good\nnotargethere\n",
+		GroupCPP + "/mixed": `<class_libraries>
+  <library path="lift">
+    <class name="elevator/Lift" type="featx_plugin::Lift"
+           base_class_type="featx::FeatureBase"/>
+  </library>
+  <library path="planner">
+    <class name="elevator/Planner" type="other::Planner"
+           base_class_type="nav2_core::Planner"/>
+  </library>
+</class_libraries>
+`,
 	})
 
 	index := Read([]string{root})
 
-	if _, ok := index.Components["Good"]; !ok {
-		t.Error("a well-formed entry was skipped")
+	if _, ok := index.Plugins["Lift"]; !ok {
+		t.Error("a feature wrapped in <class_libraries> was not found")
 	}
-	if len(index.Components) != 1 {
-		t.Errorf("Components = %v, want only Good", index.Components)
+	if _, ok := index.Plugins["Planner"]; ok {
+		t.Error("a plugin of another base class was counted as a feature")
+	}
+}
+
+func TestReadSkipsAnUnreadableDescription(t *testing.T) {
+	// A marker naming a file that is not there, or not XML, leaves the rest of
+	// the workspace readable.
+	root := prefix(t, map[string]string{
+		GroupCPP + "/broken": "<library path=\"x\"><class\n",
+		GroupCPP + "/good":   cppXML,
+	})
+
+	index := Read([]string{root})
+
+	if _, ok := index.Plugins["Lift"]; !ok {
+		t.Error("a malformed description file stopped the others being read")
+	}
+}
+
+// py_pluginlib accepts a registration through setuptools as well as through a
+// description file, so a model checked against the index alone would report a
+// feature that is there as missing.
+func TestReadFindsEntryPointRegistrations(t *testing.T) {
+	root := prefix(t, nil)
+
+	entryPoints(t, root, "py_plugins-0.0.1", `[console_scripts]
+something = py_plugins.cli:main
+
+[`+BasePython+`]
+py_plugins/Detach = py_plugins.detach:Detach
+`)
+
+	index := Read([]string{root})
+
+	want := Registration{Package: "py_plugins", Group: GroupPython}
+	if got := index.Plugins["Detach"]; got != want {
+		t.Errorf("Plugins[Detach] = %+v, want %+v", got, want)
+	}
+	if _, ok := index.Plugins["something"]; ok {
+		t.Error("a console script was read as a feature plugin")
 	}
 }
 
@@ -148,11 +250,11 @@ func TestReadFindsExecutablesOnlyWhenNamedAfterThePackage(t *testing.T) {
 func TestReadAcrossPrefixesPrefersTheFirst(t *testing.T) {
 	// AMENT_PREFIX_PATH is ordered, and the loader takes the first match, so
 	// this must agree with it.
-	first := prefix(t, map[string]string{"rclcpp_components/mine": "featx_plugin::Lift;lib/a.so\n"})
-	second := prefix(t, map[string]string{"rclcpp_components/theirs": "featx_plugin::Lift;lib/b.so\n"})
+	first := prefix(t, map[string]string{GroupCPP + "/mine": cppXML})
+	second := prefix(t, map[string]string{GroupCPP + "/theirs": cppXML})
 
-	if got := Read([]string{first, second}).Components["Lift"].Package; got != "mine" {
-		t.Errorf("Components[Lift].Package = %q, want mine (the first prefix)", got)
+	if got := Read([]string{first, second}).Plugins["Lift"].Package; got != "mine" {
+		t.Errorf("Plugins[Lift].Package = %q, want mine (the first prefix)", got)
 	}
 }
 
@@ -172,11 +274,11 @@ func TestEmptyDistinguishesNothingBuiltFromNothingFound(t *testing.T) {
 
 func TestReadIgnoresAMissingPrefix(t *testing.T) {
 	// A stale entry on AMENT_PREFIX_PATH must not stop the rest being read.
-	root := prefix(t, map[string]string{"rclcpp_components/pkg": "featx_plugin::Lift;lib/a.so\n"})
+	root := prefix(t, map[string]string{GroupCPP + "/pkg": cppXML})
 
 	index := Read([]string{filepath.Join(root, "gone"), root})
 
-	if _, ok := index.Components["Lift"]; !ok {
+	if _, ok := index.Plugins["Lift"]; !ok {
 		t.Error("a missing prefix prevented the others being read")
 	}
 }

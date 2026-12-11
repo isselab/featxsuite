@@ -12,11 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from ros2cli.verb import VerbExtension
+from featxcli import hosts, mapping
 from featxcli.configurator import Configurator
-import subprocess
+
 from rclpy.logging import get_logger
-from featxcli.containers import CPP_CONTAINER, PY_CONTAINER, find_component_id
+
+from ros2cli.verb import VerbExtension
 
 configurator = Configurator()
 logger = get_logger('unload')
@@ -26,96 +27,89 @@ class UnloadVerb(VerbExtension):
     """The verb for deselecting a configured feature."""
 
     def add_arguments(self, parser, cli_name):
-        parser.add_argument('-f', '--feature', type=str, required=True, help='Unloading a configured feature from a configuration')
+        parser.add_argument(
+            '-f', '--feature', type=str, required=True,
+            help='Unloading a configured feature from a configuration')
 
     def run_ros2_featx_unload_command(self, feature_name):
         conflicts = configurator.checkRules()
 
-        if conflicts == 0:
-
-            result = subprocess.run(["ros2", "node", "list"], capture_output=True, text=True)
-            nodes = result.stdout.strip().split('\n')
-
-            if len(nodes) == 1 and nodes[0] == "":
-                logger.info("Configuration is not running. Run ros2 featx start_config")
-            else:
-                try:
-                    bt_command = ["ros2", "param", "get", "/featx_binder", "bindingTime"]
-                    bt_result = subprocess.run(bt_command, capture_output=True, text=True, check=True)
-                    bt_value = bt_result.stdout.split(":")[1].strip()
-
-                    if bt_value == "Late":
-                        #run unload command
-                        fmode = configurator.get_binding_mode(feature_name)
-
-                        if fmode == "Static":
-                            logger.info("Warning: Cannot unload a static feature at runtime!")
-                            
-                        else:
-                            pass
-                            #get includes
-                            include_list = configurator.find_feature_includes(feature_name)
-                            #recursively unload feature and it includes
-                            
-                            if isinstance(include_list, str):
-                                if len(include_list) > 0:
-                                    logger.info(f"Unloading dependant: {include_list}")
-                                    self.shut_node_down(include_list)
-
-                            elif isinstance(include_list, list):
-                                for dependant in include_list:
-                                    logger.info(f"Unloading dependant: {dependant}")
-                                    self.shut_node_down(dependant) 
-
-                            #finally shut down main node
-                            self.shut_node_down(feature_name)
-                    else:
-                        logger.info("Binding time not late. Cannot run this command at compile time")
-
-                except subprocess.CalledProcessError as e:
-                    logger.info("Could not get live bindingTime value:")
-                    logger.info(e.stderr)
-
-        else:
+        if conflicts != 0:
             logger.info("Fix issue(s), build and rerun the command again")
+            return
 
-    def shut_node_down(self, feature_name):
-        """Unload a feature from whichever container is hosting it.
+        if not hosts.running():
+            logger.info("Configuration is not running. Run ros2 featx start_config")
+            return
 
-        Both languages are components, so there is one path: find the
-        component by name and unload it by the id its container assigned.
+        binding_time = hosts.binding_time()
+
+        if binding_time is None:
+            logger.info("Could not read the live bindingTime value")
+            return
+
+        if binding_time != "Late":
+            logger.info("Binding time not late. Cannot run this command at compile time")
+            return
+
+        fmode = configurator.get_binding_mode(feature_name)
+
+        if fmode == "Static":
+            logger.info("Warning: Cannot unload a static feature at runtime!")
+            return
+
+        # A feature that others require goes only when they have gone.
+        include_list = configurator.find_feature_includes(feature_name)
+
+        if isinstance(include_list, str):
+            if len(include_list) > 0:
+                logger.info(f"Unloading dependant: {include_list}")
+                self.shut_feature_down(include_list)
+
+        elif isinstance(include_list, list):
+            for dependant in include_list:
+                logger.info(f"Unloading dependant: {dependant}")
+                self.shut_feature_down(dependant)
+
+        self.shut_feature_down(feature_name)
+
+    def shut_feature_down(self, feature_name):
+        """Let a feature go from the node that is holding it.
+
+        Both languages are plugins, so there is one path: find the node that
+        reports the feature bound, and take the name back out of the list it
+        was asked for by.
         """
         logger.info(f"*** Unloading feature: {feature_name}...***")
 
-        for container in (CPP_CONTAINER, PY_CONTAINER):
-            comp_id = find_component_id(container, feature_name)
+        host = hosts.holding(feature_name)
 
-            if comp_id is None:
-                continue
+        if host is None:
+            node = mapping.node_for(feature_name)
 
-            result = subprocess.run(
-                ["ros2", "component", "unload", container, comp_id],
-                capture_output=True, text=True)
-
-            if result.returncode == 0:
-                logger.info(result.stdout.strip())
-                configurator.updateConfigModelSelection(feature_name, False)
-                logger.info(f"{feature_name} unloaded successfully.")
-            else:
-                logger.info(result.stderr.strip())
-
+            logger.info(
+                f"{feature_name} is not bound on {node}" if node
+                else mapping.unmapped(feature_name))
             return
 
-        logger.info(f"{feature_name} is not loaded in {CPP_CONTAINER} or {PY_CONTAINER}")
+        unbound, message = hosts.unbind(host, feature_name)
+
+        if message:
+            logger.info(message)
+
+        if unbound:
+            configurator.updateConfigModelSelection(feature_name, False)
+            logger.info(f"{feature_name} unloaded successfully.")
 
     def check_if_feature_exists(self, feature_name):
         return configurator.find_feature(feature_name)
-    
+
     def check_if_config_exists(self, name_target):
         cparsed = configurator.readConfigs()
-        match = next((cfg["name"] for cfg in cparsed["configs"] if cfg["name"] == name_target), None)
+        match = next((cfg["name"] for cfg in cparsed["configs"]
+                      if cfg["name"] == name_target), None)
         return match
-    
+
     def main(self, *, args):
         feature_exists = self.check_if_feature_exists(args.feature)
 
@@ -127,7 +121,10 @@ class UnloadVerb(VerbExtension):
                 logger.info(f"{feature_exists} configuration exists\n")
                 self.run_ros2_featx_unload_command(args.feature)
             else:
-                logger.info(f"Configuration for {feature_exists} doesnot exist. If it is not an abstract feature, add a configuration in model/configs.json")
+                logger.info(
+                    f"Configuration for {feature_exists} doesnot exist. If it is not "
+                    f"an abstract feature, add a configuration in model/configs.json")
         else:
-            logger.info(f"\t--- Feature({str(args.feature)}) has not been defined in features.json ---")
-
+            logger.info(
+                f"\t--- Feature({str(args.feature)}) has not been defined in "
+                f"features.json ---")

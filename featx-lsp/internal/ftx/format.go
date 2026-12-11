@@ -12,7 +12,7 @@ import "strings"
 // with the feature's constraints on their own lines one level further in. A
 // configuration opens with its header and writes
 //
-//	name [marker][{mode time}] [(value)]
+//	name on|off [{mode time}] [(value)]
 //
 // It reports false and formats nothing if the document has syntax errors,
 // since the parse tree would not faithfully represent what the author wrote.
@@ -126,29 +126,30 @@ func writeModelTail(sb *strings.Builder, ft *Feature) {
 	}
 }
 
-// writeConfigTail writes `[marker][{mode time}] [(value)]`, where the marker
-// sits against the braces: `nav *{static early}` but `boot {static late}`.
+// writeConfigTail writes `on|off [{mode time}] [(value)]`.
+//
+// Every entry is switched, so one is written even where the source left it
+// out: a configuration says of each feature that it is on or off, and
+// formatting an older file that leaned on an absent marker is what migrates
+// it.
 func writeConfigTail(sb *strings.Builder, ft *Feature) {
-	if !ft.HasMarker && !ft.HasBindings && !ft.HasDefault {
-		return
-	}
-
 	sb.WriteByte(' ')
 
 	switch {
 	case ft.Optional:
+		// Model-only, and Analyze says so; it is kept rather than rewritten
+		// as a switch, which would be a guess at what was meant.
 		sb.WriteByte('?')
 	case ft.Selected:
-		sb.WriteByte('*')
+		sb.WriteString("true")
+	default:
+		sb.WriteString("false")
 	}
 
 	if ft.HasBindings {
-		sb.WriteString("{" + ft.Mode.String() + " " + ft.Time.String() + "}")
+		sb.WriteString(" {" + ft.Mode.String() + " " + ft.Time.String() + "}")
 	}
 	if ft.HasDefault {
-		if ft.HasBindings {
-			sb.WriteByte(' ')
-		}
-		sb.WriteString("(" + ft.DefaultText() + ")")
+		sb.WriteString(" (" + ft.DefaultText() + ")")
 	}
 }

@@ -127,9 +127,9 @@ func facts(kind ftx.Kind, feature *ftx.Feature) []string {
 
 	if kind == ftx.KindConfig {
 		if feature.Selected {
-			out = append(out, "selected (`*`)")
+			out = append(out, "selected (`true`)")
 		} else {
-			out = append(out, "not selected")
+			out = append(out, "not selected (`false`)")
 		}
 	}
 
@@ -141,9 +141,9 @@ func facts(kind ftx.Kind, feature *ftx.Feature) []string {
 		out = append(out, fmt.Sprintf("%s: `%s`", label, feature.DefaultText()))
 	}
 
-	// A value feature without bindings of its own is bound with its node.
+	// A value feature without bindings of its own is bound with its flag.
 	if feature.Type.IsValue() && !feature.HasBindings {
-		if n := feature.BindingNode(); n != nil {
+		if n := feature.BindingOwner(); n != nil {
 			out = append(out, fmt.Sprintf("bound with `%s` (`%s`)", n.Name, n.Binding()))
 		}
 	}

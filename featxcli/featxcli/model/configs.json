@@ -7,7 +7,15 @@
             "bindingMode": "Static"
         },
         {
+            "name": "vel_min",
+            "isSelected": true
+        },
+        {
             "name": "vel_max",
+            "isSelected": true
+        },
+        {
+            "name": "navigation_mode",
             "isSelected": true
         },
         {

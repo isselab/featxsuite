@@ -6,9 +6,11 @@ This work presents a novel technique to load and unload robot features to and fr
 ## Overview
 `featxcli`: provides infrastructure for the featx command and its verbs integrated into ros2cli
 
-`featxbinder`: rclcpp module responsible for managing manual and plugin compositions of features, and home of the generated `static_features.h` that decides which features are compiled in
+`featxbinder`: owns `featx::FeatureBase`, the class a feature written in C++ implements, and `featx::FeatureHost`, which any node links to host features as `pluginlib` plugins; home too of the generated `static_features.h` that decides which features are compiled in
 
-`rclpy_components`: supplies for rclpy what `rclcpp_components` supplies for rclcpp — a container that loads and unloads Python nodes on request
+`featxbinder_py`: the same for rclpy — the `FeatureBase` a feature written in Python implements, and the `FeatureHost` a node owns to load those features with `py_pluginlib`
+
+`py_pluginlib`: supplies for Python what `pluginlib` supplies for C++ — finding a plugin class through the ament resource index and loading it at runtime
 
 `featx-lsp`: a language server for the `.ftx` feature-modelling DSL, which also generates the JSON the toolchain reads and `generate_parameter_library` schemas
 
@@ -52,21 +54,23 @@ The ROS packages the suite depends on:
 ```bash
 sudo apt install \
   ros-iron-ros2cli \
-  ros-iron-ros2component \
-  ros-iron-composition-interfaces \
+  ros-iron-ros2param \
+  ros-iron-ros2node \
+  ros-iron-pluginlib \
   ros-iron-generate-parameter-library
 ```
 
-- **ros2cli** / **ros2component** — the `ros2` command, and the `ros2 component`
-  verbs that `featx load` and `featx unload` drive.
-- **composition_interfaces** — the `LoadNode`, `UnloadNode` and `ListNodes`
-  services. Both containers serve these, which is how one code path binds
-  features in either language.
+- **ros2cli** / **ros2param** / **ros2node** — the `ros2` command, and the
+  `ros2 param` and `ros2 node` verbs that `featx load` and `featx unload`
+  drive: a host is told which features to have by a parameter.
+- **pluginlib** — loads a C++ feature's class at runtime, and is what
+  `featxbinder` exports its base class through. `py_pluginlib` does the same
+  for Python and is cloned by `featx.repos`.
 - **generate_parameter_library** — turns a feature's typed parameters into C++
   that enforces the model's defaults and bounds.
 
-`rclcpp`, `rclpy`, `rclcpp_components` and `ament_*` come with a desktop ROS 2
-install. If you installed `ros-iron-ros-base` instead, add them.
+`rclcpp`, `rclpy` and `ament_*` come with a desktop ROS 2 install. If you
+installed `ros-iron-ros-base` instead, add them.
 
 Or let rosdep read the `package.xml` files and work it out:
 
@@ -83,21 +87,20 @@ Three repositories, side by side under `src/`:
 ~/ros2_ws/
 └── src/
     ├── featx_suite/        this repository: the tool
-    ├── rclpy_components/   the container that binds Python features
+    ├── py_pluginlib/       the loader the Python features are bound with
     └── packages/           the feature implementations
 ```
 
-`featx_suite` is the tool. `packages` holds the features themselves — one ROS
-package per feature that is bound early, each also providing the components for
-the features beneath it. The two are separate because the tool is not tied to
-any particular robot: point it at a different `packages` and it configures that
-instead.
+`featx_suite` is the tool. `packages` holds the features themselves, in as
+many ROS packages as suits them — one per feature, or one for a group of them
+(**Where implementations live** goes into the choice). The two are separate
+because the tool is not tied to any particular robot: point it at a different
+`packages` and it configures that instead.
 
-`rclpy_components` is separate for a different reason: nothing in it depends on
-FeatX. It supplies for rclpy what `rclcpp_components` supplies for rclcpp, and
-is offered to ROS 2 under [rclpy issue
-575](https://github.com/ros2/rclpy/issues/575), so it is kept where it can be
-used without this project.
+`py_pluginlib` is separate for a different reason: nothing in it depends on
+FeatX. It supplies for Python what `pluginlib` supplies for C++ — a class
+loader reading the ament resource index — so it is kept where it can be used
+without this project.
 
 The commands below assume `~/ros2_ws`. Any path works, as long as the
 repositories sit under the same `src/`.
@@ -111,15 +114,15 @@ git clone git@github.com:isselab/featxsuite.git src/featx_suite
 vcs import src < src/featx_suite/featx.repos
 ```
 
-That last command reads `featx.repos` and clones `rclpy_components` beside this
+That last command reads `featx.repos` and clones `py_pluginlib` beside this
 repository. Do not skip it, and note that nothing will tell you if you do:
 colcon only uses a declared dependency to order the build, so the workspace
 compiles perfectly well without that package and says nothing. What fails is
 later and further away — `ros2 featx start_config` cannot start the Python
-container, with
+host, with
 
 ```
-PackageNotFoundError: package 'rclpy_components' not found
+ModuleNotFoundError: No module named 'py_pluginlib'
 ```
 
 and no feature implemented in Python can be bound at all.
@@ -168,8 +171,8 @@ This does four things, in order:
    **static early** feature.
 3. Builds those features, so the binary contains what the configuration asked
    for and nothing else.
-4. Launches them, along with the two containers that host everything bound
-   later.
+4. Launches them, along with the nodes that everything bound later is loaded
+   into — the nodes `featxcli/config/feature_node_mapping.yaml` names.
 
 It stays in the foreground. Leave it running and open a second terminal for
 what follows — remembering to `source install/setup.bash` there too.
@@ -178,12 +181,13 @@ what follows — remembering to `source install/setup.bash` there too.
 
 ```bash
 ros2 node list
-ros2 component list
+ros2 param get /navigation bound
 ```
 
-`node list` shows the early features and the containers. `component list` shows
-what has been loaded into `/featx_container` (C++) and `/featx_py_container`
-(Python), which starts out empty.
+`node list` shows the nodes the features belong to — `/navigation`,
+`/elevator`, `/py_plugin_executor` and the rest of what the mapping names.
+Each node's `bound` parameter is the list of features it currently has up,
+which starts out holding only what was compiled into it.
 
 ### 3. Bind a feature
 
@@ -192,12 +196,14 @@ ros2 featx load -f boot
 ros2 featx load -f to_loading
 ```
 
-Each call validates the model, finds which package implements the feature and
-in which language, loads it into the matching container, and records the
-selection. Both commands look the same to you; `boot` is Python and
+Each call validates the model, finds which package implements the feature,
+looks up the node the feature belongs to, names it to that node, and records
+the selection. Both commands look the same to you; `boot` is Python and
 `to_loading` is C++.
 
-`ros2 component list` will now show them.
+`ros2 param get /py_plugin_executor bound` will now show `boot`, and
+`ros2 param get /navigation bound` will show `to_loading` — each feature on
+the node the mapping gives it.
 
 ### 4. Unbind one
 
@@ -219,15 +225,20 @@ can be unbound.
 
 ## Changing the configuration
 
-Selection lives in `featxcli/featxcli/model/configs.ftx`, where `*` marks a
-feature as selected:
+Selection lives in `featxcli/featxcli/model/configs.ftx`, where every entry
+says whether its feature is `true` or `false`:
 
 ```
-navigation *{static early}
-vel_max *
-to_loading * {dynamic late}
-to_delivery {dynamic late}
+navigation true {static early}
+vel_max true
+to_loading true {dynamic late}
+to_delivery false {dynamic late}
 ```
+
+That is the whole of it: a feature is switched on or off, and the binding
+clause beside it says when and how irrevocably being on commits it. An entry
+that says neither word is incomplete — the linter reports it and reads it as
+`false`.
 
 The toolchain reads JSON, which is generated from the DSL. After editing, emit
 it:
@@ -247,6 +258,11 @@ Whether you then need to rebuild depends on what you changed:
   only takes effect through `ros2 featx start_config`, which rebuilds for you.
 - **Anything else** — no rebuild. Use `featx load` and `featx unload` on the
   running system.
+
+Selection is one of the two things written down about a feature. The other is
+which node it runs on, in `featxcli/featxcli/config/feature_node_mapping.yaml`
+— a file that changes only when a feature is added or moves, and that
+**Which node a feature belongs to** below covers.
 
 ## Editing the model
 
@@ -284,62 +300,98 @@ step, and **how** you implement it is decided by the bindings you gave it: the
 binding clause chooses the mechanism, and the wrong mechanism means the feature
 cannot be bound at all.
 
-### Only a `node` is implemented in code
+### A feature is a class, and only a `flag` has one
 
 A feature's type says what kind of thing it is, and only one kind has an
 implementation:
 
 ```
-xor navigation : node {static early} ?       a node: you write code for this
+xor navigation : flag {static early} ?       a flag: you write a class for this
     vel_max : double (1.6) bounds<0.0, 3.0>  a parameter: you do not
-    to_loading : node {dynamic late}         a node: you write code for this
+    to_loading : flag {dynamic late}         a flag: you write a class for this
 ```
 
-A feature typed `node` is a ROS node. It has bindings, it is something you
-write, and it is what `featx load` binds. It carries no validator: a validator
-constrains a value, and a node is bound rather than valued.
+A feature typed `flag` is `true` or `false` in a configuration, and what runs
+when it is true is the class you wrote. It has bindings, and it is what `featx load`
+binds. It carries no validator: a validator constrains a value, and a flag is
+bound rather than valued.
+
+The class is not a node — it does not derive from `rclcpp::Node` or `rclpy`'s
+`Node`, and it is given one. It derives from `featx::FeatureBase` in C++ or
+`FeatureBase` in Python, and both ask for the same two methods:
+
+| | |
+|---|---|
+| `initialize(node, name)` | bring the feature up on the host's node, under its own name |
+| `shutdown()` | release whatever `initialize` created |
+
+A feature therefore reads the same in either language, and the mechanism that
+binds it is chosen by its binding clause rather than by how you wrote it.
 
 Every other type — `bool`, `int`, `double`, `string` and the four array types —
-declares a **ROS parameter** of the node that encloses it. There is no class to
-write and nothing to register. A parameter has no bindings of its own either,
-because it is bound with its node: it comes up when the node comes up, and the
-node's binding mode decides whether it can be changed afterwards. What you do
-with a parameter is read it, which **Giving a feature parameters** below
-covers.
+declares a **ROS parameter** beneath the flag that encloses it. There is no
+class to write and nothing to register. A parameter has no bindings of its own
+either, because it is bound with its flag: it comes up when the feature comes
+up, and the flag's binding mode decides whether it can be changed afterwards.
+What you do with a parameter is read it, which **Giving a feature parameters**
+below covers.
 
 So when reading the rest of this section, "feature" means a feature typed
-`node`. Nothing here applies to a parameter.
+`flag`. Nothing here applies to a parameter.
 
 ### Where implementations live
 
-Under `src/packages/`, one ROS package per feature bound **static early**, named
-after that feature. The features beneath it in the model are components inside
-that same package:
+Under `src/packages/`. How they are grouped is yours: a feature may have a
+package of its own, or one package may implement several features. Nothing in
+the model records the arrangement and nothing in the tooling depends on it.
+
+One package holding a group of related features, which is how the warehouse is
+arranged:
 
 ```
 src/packages/
 └── elevator/                       the static early feature `elevator`
     ├── include/elevator/
-    │   └── elevator.hpp            the Elevator node
+    │   └── elevator.hpp            the Elevator class
     ├── src/
-    │   ├── elevator.cpp            the manual composition (an executable)
-    │   ├── lift.cpp                the `lift` feature (a component)
-    │   └── drop.cpp                the `drop` feature (a component)
+    │   ├── elevator.cpp            the executable it is compiled into
+    │   ├── lift.cpp                the `lift` feature (a plugin)
+    │   └── drop.cpp                the `drop` feature (a plugin)
+    ├── plugins.xml                 what `lift` and `drop` register as
     ├── CMakeLists.txt
     └── package.xml
 ```
 
-So `elevator`, `lift` and `drop` are three features in one package. Nothing
-makes you arrange it this way, but two things follow from it: a feature bound
-early needs a package of its own to be launched, and `featx-lsp -sync` looks
-for a parameter's package by the feature's name and then by the names of the
-features it sits under.
+Or the same three features in a package each:
+
+```
+src/packages/
+├── elevator/                       the executable and the Elevator class
+├── lift/                           `lift` alone: src/lift.cpp, plugins.xml
+└── drop/                           `drop` alone: src/drop.cpp, plugins.xml
+```
+
+Either way a plugin announces itself to the ament resource index and is found
+by its class name, so where it was built makes no difference to binding it.
+Two things do follow from the choice:
+
+- **A feature bound `static early` needs a package of its own**, named after
+  the feature and installing an executable of that same name, because that is
+  what the launch file starts and what the implementation check looks for. So
+  the choice is really about everything else: a plugin needs no package of its
+  own and can sit in any package, including the one built for the feature
+  above it.
+- **`featx-lsp -sync` writes a parameter's specification into the package of
+  the flag that receives it**, looking first for a package named after that
+  flag and then for one named after the features it sits under. A feature with
+  its own package is therefore found by its own name, and a plugin built inside
+  a parent's package by that parent's.
 
 ### The name is the contract
 
 Nothing records which package implements which feature. It is discovered, by
-matching the feature's name against the registered classes: a feature's name in
-`PascalCase` must be the class name.
+matching the feature's name against the registered plugin classes: a feature's
+name in `PascalCase` must be the class name.
 
 | feature in the model | class to write |
 |---|---|
@@ -347,54 +399,131 @@ matching the feature's name against the registered classes: a feature's name in
 | `to_loading` | `ToLoading` |
 | `init_checks` | `InitChecks` |
 
-Underscores and hyphens become word breaks. The namespace is ignored, so
-`featx_plugin::` is a convention rather than a requirement. Get the name wrong
-and `featx load` reports the feature as having no implementation, which is the
-most common mistake when adding one.
+Underscores and hyphens become word breaks. Neither the namespace nor the
+package a plugin was registered under is looked at, so `featx_plugin::` and a
+lookup name of `elevator/Lift` are conventions rather than requirements: what
+is matched is the class the name ends in. Get that wrong and `featx load`
+reports the feature as having no implementation, which is the most common
+mistake when adding one.
 
-### A feature bound `static early` — a manual composition
+### Which node a feature belongs to
 
-This feature is compiled into an executable and launched with the system, so it
-is written as a node that the executable instantiates itself. It is **not** a
-component, and cannot be loaded or unloaded.
+A feature is a class, so it runs on a node. Which node is in
+`featxcli/featxcli/config/feature_node_mapping.yaml`:
 
-The node, in `include/elevator/elevator.hpp`:
+```yaml
+nodes:
+  elevator:
+    - elevator
+    - lift
+    - drop
+
+  py_plugin_executor:
+    - init_checks
+    - boot
+```
+
+Where a feature's class comes from is discovered — it is in the resource
+index, as **The name is the contract** above describes. Which node it runs on
+is not discoverable, because it is a decision rather than a fact: two features
+from one package may belong on different nodes, and one node may host features
+from several packages. So it is written down.
+
+`featx load` reads the file to know which node to ask. **Every flag needs an
+entry**, since a class with no node has nowhere to run, and a feature missing
+from the file is refused rather than guessed at — by the verbs, and by
+
+```bash
+featx-lsp -lint -mapping featxcli/featxcli/config/feature_node_mapping.yaml \
+    featxcli/featxcli/model
+```
+
+which also reports the other direction: a mapped name the model does not
+declare, a parameter listed as though it were a flag, a feature given two
+nodes, and a `static early` feature put on a node other than its own.
+
+Parameters are not listed. A parameter is declared beneath its flag, so it
+belongs to whatever node that flag does.
+
+Two things follow from features belonging to a node:
+
+- **A node hosts features by owning a host object** — `featx::FeatureHost` in
+  C++, `featxbinder_py.host.FeatureHost` in Python. That is all it takes: the
+  host declares the parameters, loads the plugins and brings each one up on
+  the node. The next section shows both sides of it.
+- **A node hosts one language.** A C++ host loads C++ plugins and a Python
+  host Python ones, so a feature must be mapped to a node written in the same
+  language. Map it to the other and the node refuses it, saying no plugin is
+  registered for the feature.
+
+The feature a node is named after is the first one it brings up: compiled into
+it behind its `#ifdef` when it is bound `static early`, loaded like any other
+plugin otherwise.
+
+For features given no node of their own there are `featx_binder` and
+`featx_py_binder`, two nodes that are nothing but a host; map features to them
+by name as to any other node. Being ordinary nodes, either will also stand in
+for a node that has not been written yet:
+
+```bash
+ros2 run featxbinder featx_binder --ros-args -r __node:=elevator
+```
+
+### A feature bound `static early` — compiled in
+
+This feature is compiled into an executable that the system launches, so that
+executable instantiates the class itself instead of looking it up. It is the
+same kind of class as any other feature — `featx::FeatureBase`, `initialize`
+and `shutdown` — and the only difference is that nothing can bind or unbind it
+while the robot runs.
+
+The class, in `include/elevator/elevator.hpp`:
 
 ```cpp
+#include <string>
+
+#include "featxbinder/feature_base.hpp"
 #include "rclcpp/rclcpp.hpp"
 
-class Elevator: public rclcpp::Node{
+class Elevator: public featx::FeatureBase{
     public:
-        Elevator():Node("elevator"){
-            RCLCPP_INFO(this->get_logger(), "Hello elevator");
+        void initialize(const rclcpp::Node::SharedPtr & node,
+                        const std::string & name) override{
+            RCLCPP_INFO(node->get_logger(), "Hello from the %s feature",
+                        name.c_str());
         }
 };
 ```
 
-The manual composition, in `src/elevator.cpp`. The `#ifdef` is the mechanism
-that keeps a deselected feature out of the binary, and the macro is the
-feature's name upper-cased:
+The executable, in `src/elevator.cpp`. The `#ifdef` is the mechanism that keeps
+a deselected feature out of the binary, and the macro is the feature's name
+upper-cased:
 
 ```cpp
-#include "rclcpp/rclcpp.hpp"
 #include "featxbinder/static_features.h"
+#include "rclcpp/rclcpp.hpp"
 
 #ifdef ELEVATOR
     #include "../include/elevator/elevator.hpp"
-#elif !defined(ELEVATOR)
+#else
     #pragma message("Static feature Elevator not selected")
 #endif
 
 int main(int argc, char **argv){
     rclcpp::init(argc, argv);
-    rclcpp::executors::SingleThreadedExecutor executor;
+    auto node = std::make_shared<rclcpp::Node>("elevator");
 
-    #if ELEVATOR
-        auto elevator = std::make_shared<Elevator>();
-        executor.add_node(elevator);
+    #ifdef ELEVATOR
+        Elevator elevator;
+        elevator.initialize(node, "elevator");
     #endif
 
-    executor.spin();
+    rclcpp::spin(node);
+
+    #ifdef ELEVATOR
+        elevator.shutdown();
+    #endif
+
     rclcpp::shutdown();
     return 0;
 }
@@ -402,9 +531,14 @@ int main(int argc, char **argv){
 
 `static_features.h` is generated by `ros2 featx start_config` from the
 configuration — never edit it. If the feature is selected its macro is defined
-and the node is compiled in; if not, the executable still builds and runs but
-instantiates nothing, and the compiler says so. Either way the feature cannot
-be switched on without a rebuild, which is what `static early` means.
+and the class is compiled in; if not, the executable still builds and runs but
+brings nothing up, and the compiler says so. Either way the feature cannot be
+switched on without a rebuild, which is what `static early` means.
+
+The node is this executable's own, named after the feature, because a feature
+bound early is launched on its own rather than hosted. That is the one place
+where a feature owns the node it is given, and `initialize` takes it the same
+way regardless.
 
 In `CMakeLists.txt`, the executable is named after the feature:
 
@@ -419,91 +553,134 @@ install(TARGETS elevator RUNTIME DESTINATION lib/${PROJECT_NAME})
 
 and in `package.xml`, `<depend>featxbinder</depend>`.
 
-### Every other binding — a component
+### Every other binding — a plugin
 
-`static late`, `dynamic early` and `dynamic late` features are all loaded into
-a container at runtime by `featx load`. They are components, in either
-language, and they register themselves so that no list has to be maintained.
+`static late`, `dynamic early` and `dynamic late` features are all bound at
+runtime by `featx load`. They are **plugins**, in either language, loaded into
+the node they belong to, and they register themselves so that no list has to
+be maintained.
 
-**In C++**, a node taking `NodeOptions`, in `src/lift.cpp`:
+**In C++**, a class deriving from `featx::FeatureBase`, in `src/lift.cpp`:
 
 ```cpp
+#include "featxbinder/feature_base.hpp"
 #include "rclcpp/rclcpp.hpp"
 
 namespace featx_plugin{
-    class Lift: public rclcpp::Node{
+    class Lift: public featx::FeatureBase{
         public:
-            Lift(const rclcpp::NodeOptions &options):Node("lift", options){
-                RCLCPP_INFO(this->get_logger(), "Hello from lift feature");
+            void initialize(const rclcpp::Node::SharedPtr &node,
+                            const std::string &name) override{
+                node_ = node;
+                RCLCPP_INFO(node->get_logger(), "Hello from the %s feature",
+                            name.c_str());
             }
+
+            void shutdown() override{
+                node_.reset();
+            }
+
+        private:
+            rclcpp::Node::SharedPtr node_;
     };
 }
 
-#include "rclcpp_components/register_node_macro.hpp"
-RCLCPP_COMPONENTS_REGISTER_NODE(featx_plugin::Lift)
+#include "pluginlib/class_list_macros.hpp"
+PLUGINLIB_EXPORT_CLASS(featx_plugin::Lift, featx::FeatureBase)
 ```
 
-The `NodeOptions` parameter is what makes it loadable; a node without it cannot
-be composed. In `CMakeLists.txt`:
+There is no node of its own here, and no `NodeOptions`: the host's node is
+handed to `initialize`, and whatever the feature publishes, subscribes to or
+declares belongs to that node. `PLUGINLIB_EXPORT_CLASS` is what makes the class
+loadable.
+
+The registration goes in `plugins.xml`, one `<class>` per feature the package
+provides:
+
+```xml
+<library path="lift">
+  <class name="elevator/Lift" type="featx_plugin::Lift"
+         base_class_type="featx::FeatureBase">
+    <description>Raises the shelf.</description>
+  </class>
+</library>
+```
+
+and in `CMakeLists.txt`:
 
 ```cmake
+find_package(featxbinder REQUIRED)       # for featx::FeatureBase
+find_package(pluginlib REQUIRED)
+
 add_library(lift SHARED src/lift.cpp)
-ament_target_dependencies(lift rclcpp rclcpp_components)
-rclcpp_components_register_nodes(lift "featx_plugin::Lift")
+ament_target_dependencies(lift rclcpp pluginlib featxbinder)
+pluginlib_export_plugin_description_file(featxbinder plugins.xml)
 
 install(TARGETS lift LIBRARY DESTINATION lib)
 ```
 
-`rclcpp_components_register_nodes` is the line that matters: it writes the
-ament index entry that `featx load` finds. Without it the library is built and
-installed and the feature is still undiscoverable.
+`pluginlib_export_plugin_description_file` is the line that matters. Its first
+argument is the package that owns the base class, which is what names the ament
+index entry `featx load` reads, and it installs `plugins.xml` for you. Without
+it the library is built and installed and the feature is still undiscoverable.
 
-**In Python**, the equivalent of `NodeOptions` is `**kwargs` forwarded to
-`Node`, in `py_plugin_executor/boot.py`:
-
-```python
-import rclpy
-from rclpy.node import Node
-
-
-class Boot(Node):
-    def __init__(self, **kwargs):
-        kwargs.setdefault("node_name", "boot")
-        super().__init__(**kwargs)
-        self.get_logger().info("boot feature activated")
-```
-
-The `**kwargs` is load-bearing. The container passes the node name, namespace,
-parameters and remappings from the load request through it; a class that takes
-no arguments is constructed bare, and any options sent for it are refused
-rather than silently dropped.
-
-Python has no CMake to generate the index entry, so the package carries a file
-listing what it provides — `components/py_plugin_executor`, one line per
-feature as `<name>;<module>:<Class>`:
-
-```
-featx_plugin::Boot;py_plugin_executor.boot:Boot
-featx_plugin::InitChecks;py_plugin_executor.init_checks:InitChecks
-```
-
-and installs it in `setup.py`:
+**In Python**, the same class, in `py_plugin_executor/boot.py`:
 
 ```python
+from featxbinder_py import FeatureBase
+
+
+class Boot(FeatureBase):
+    def initialize(self, node, name):
+        self.node = node
+        node.get_logger().info(f"{name} feature activated")
+
+    def shutdown(self):
+        self.node = None
+```
+
+`py_pluginlib` reads either of two registrations. The pluginlib-style one is a
+`plugins.xml` of the same shape, with dotted names:
+
+```xml
+<library path="py_plugin_executor.boot">
+  <class name="py_plugin_executor/Boot" type="py_plugin_executor.boot.Boot"
+         base_class_type="featxbinder_py.feature_base.FeatureBase"/>
+</library>
+```
+
+installed from `setup.py`, where the helper also keeps the index marker in step:
+
+```python
+from py_pluginlib.export import plugin_description_data_files
+
 data_files=[
-    ('share/ament_index/resource_index/rclpy_components',
-        ['components/' + package_name]),
-]
+    # ... the package's own entries
+] + plugin_description_data_files(package_name, 'featxbinder_py', 'plugins.xml'),
 ```
 
-That path is what makes it discoverable; `rclpy_components` is the group
-`featx load` reads for Python features, beside `rclcpp_components` for C++.
+The other needs no extra file at all — an entry point in the group named after
+the base class:
+
+```python
+entry_points={
+    'featxbinder_py.feature_base.FeatureBase': [
+        'py_plugin_executor/Boot = py_plugin_executor.boot:Boot',
+    ],
+},
+```
+
+Either way it is the base class that says where the registration is found:
+`featxbinder__pluginlib__plugin` for a C++ feature and
+`featxbinder_py__py_pluginlib__plugin` for a Python one. `featx load` reads
+both, which is how one command binds a feature in either language.
 
 **Any package may provide Python features.** `py_plugin_executor` is not
-special — nothing in the tooling names it, and the group is read across every
-package that registers in it, so a feature belongs in the package that suits
-the model rather than being collected in one place. Its name is a leftover from
-an earlier design in which a single process hosted the Python features itself.
+special to the tooling — nothing in it names that package, and the
+registrations are read across every package that makes one, so a feature
+belongs in the package that suits the model rather than being collected in one
+place. It is only where the warehouse happens to keep its Python features, and
+the mapping happens to run them on a node of the same name.
 
 Note that a Python feature cannot be bound `static early`. That binding is
 compiled in, and there is nothing to compile; see **Feature binding in both
@@ -511,13 +688,76 @@ languages** below. Any other combination is open to either language, and
 `featx-lsp -lint -implementations` reports the model if a `static early`
 feature turns out to be implemented in rclpy.
 
+#### The node that hosts them
+
+A plugin needs a node to be loaded into, and a node hosts features by owning a
+host. In C++ that is `featx::FeatureHost`, and the node is otherwise ordinary:
+
+```cpp
+#include <memory>
+
+#include "featxbinder/feature_host.hpp"
+#include "rclcpp/rclcpp.hpp"
+
+int main(int argc, char ** argv)
+{
+    rclcpp::init(argc, argv);
+
+    auto node = rclcpp::Node::make_shared("elevator");
+    featx::FeatureHost host(node);   // whatever the mapping gives /elevator
+
+    rclcpp::executors::MultiThreadedExecutor executor;
+    executor.add_node(node);
+    executor.spin();
+
+    rclcpp::shutdown();
+    return 0;
+}
+```
+
+`ament_target_dependencies(elevator rclcpp featxbinder)` links it: the host is
+a library `featxbinder` exports, so depending on the package is enough.
+
+In Python it is `featxbinder_py`'s `FeatureHost`, built the same way:
+
+```python
+import rclpy
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.node import Node
+
+from featxbinder_py import FeatureHost
+
+
+def main(args=None):
+    rclpy.init(args=args)
+
+    node = Node('py_plugin_executor')
+    host = FeatureHost(node)
+
+    executor = MultiThreadedExecutor()
+    executor.add_node(node)
+
+    try:
+        executor.spin()
+    finally:
+        host.unbind_all()
+        node.destroy_node()
+```
+
+A node that also has a `static early` feature compiled into it does both: the
+`#ifdef` brings that one up, as **A feature bound `static early`** showed, and
+the host brings up everything else the mapping gives the node. Which features
+those are is not the host's business — it binds whatever it is named, and the
+mapping decides who gets asked.
+
 ### Giving a feature parameters
 
-A typed feature in the model is a ROS parameter of the node that receives it.
-Declare it in `features.ftx` with a default and, if you want one, a validator:
+A typed feature in the model is a ROS parameter, declared beneath the name of
+the flag that receives it. Declare it in `features.ftx` with a default and, if
+you want one, a validator:
 
 ```
-lift : node {dynamic late}
+lift : flag {dynamic late}
     max_height : double (2.0) bounds<0.0, 4.0>
 ```
 
@@ -530,48 +770,68 @@ cd src/featx_suite/featx-lsp
 
 `-sync` prints the two or three lines to add to that package's `CMakeLists.txt`
 and `package.xml`, and keeps printing them until they are there. Then read the
-parameters in the node:
+parameters in `initialize`, passing the feature's own name as the prefix:
 
 ```cpp
 #include "lift_parameters.hpp"
-// in the constructor:
+// in initialize(node, name):
 param_listener_ = std::make_shared<lift::ParamListener>(
-    this->get_node_parameters_interface());
+    node->get_node_parameters_interface(), name);
 params_ = param_listener_->get_params();   // params_.max_height
 ```
 
-The generated code declares the parameter, applies the default and enforces the
-validator, so setting `max_height` to `9.9` on the running node is rejected
-because the model said `bounds<0.0, 4.0>`.
+The prefix is what keeps two features apart on one host: `lift`'s parameter is
+`lift.max_height` on the host's node, so a second feature declaring
+`max_height` does not collide with it. The generated code declares the
+parameter, applies the default and enforces the validator, so setting
+`lift.max_height` to `9.9` on the running host is rejected because the model
+said `bounds<0.0, 4.0>`.
 
 ### Checklist for a new feature
 
-1. Declare it in `features.ftx` with a type and, for a node, its bindings. A
-   parameter stops here and at step 3: steps 4 to 6 are for nodes only.
-2. Add an entry to `configs.ftx`, with `*` if it should start out selected.
+1. Declare it in `features.ftx` with a type and, for a flag, its bindings. A
+   parameter stops here and at step 3: steps 4 to 6 are for flags only.
+2. Add an entry to `configs.ftx`, `true` if it should start out selected and
+   `false` if not.
 3. `featx-lsp -lint`, then `-emit -w` both model files.
-4. Implement it by the mechanism its bindings call for: a manual composition
-   for `static early`, a component otherwise.
+4. Write the class: compiled into the executable behind its `#ifdef` for
+   `static early`, registered as a plugin otherwise. Either way it derives
+   from `FeatureBase`.
 5. Name the class after the feature in `PascalCase`.
-6. Register it — `rclcpp_components_register_nodes` in CMake, or a line in the
-   `components/` file for Python.
-7. `colcon build && source install/setup.bash`.
-8. Confirm nothing is missing:
+6. Register it — `pluginlib_export_plugin_description_file` in CMake, or a
+   `py_pluginlib` registration for Python.
+7. List it in `featxcli/featxcli/config/feature_node_mapping.yaml`, under the
+   node it should run on. A flag with no node there is refused.
+8. `colcon build && source install/setup.bash`.
+9. Confirm nothing is missing:
 
    ```bash
-   featx-lsp -lint -implementations featxcli/featxcli/model
+   featx-lsp -lint -implementations \
+       -mapping featxcli/featxcli/config/feature_node_mapping.yaml \
+       featxcli/featxcli/model
    ```
 
-   This checks each node against the built workspace and names any that has no
-   implementation, and the class name it looked for. It is how a misnamed class
-   is caught before `featx load` fails on it.
-9. `ros2 featx start_config` for a `static early` feature, otherwise
-   `ros2 featx load -f <feature>` on the running system.
+   The first check names any flag the built workspace has no implementation
+   for, and the class name it looked for; the second names any flag with no
+   node to run on. Between them they catch a misnamed class and a forgotten
+   mapping entry before `featx load` fails on either.
+10. `ros2 featx start_config` for a `static early` feature, otherwise
+    `ros2 featx load -f <feature>` on the running system.
 
 ## When something goes wrong
 
-**`featx load` says no component is registered, for every feature.** The shell
-has no workspace on it. `source install/setup.bash`.
+**`featx load` says no plugin is registered, for every feature.** The shell has
+no workspace on it. `source install/setup.bash`.
+
+**`featx load` says a feature belongs to no node.** It is missing from
+`featxcli/featxcli/config/feature_node_mapping.yaml`. Add it under the node
+that should run it; the message lists the nodes the file knows. If you did add
+it, the verbs read the *installed* copy, so build again.
+
+**A node refuses a feature, saying no plugin is registered for it, while the
+plugin plainly is.** The feature is mapped to a node of the other language: a
+C++ host cannot load a Python class or the other way round. Map it to a node
+written in its own language.
 
 **`Configuration is not running. Run ros2 featx start_config`.** Nothing is up
 yet. Start it, and keep that terminal open.
@@ -592,7 +852,7 @@ such feature; remove `install/<feature>` and `build/<feature>` to be rid of it.
 the class is not named after the feature: a feature's name in `PascalCase` is
 the class that must exist, so `to_loading` needs `ToLoading`. Run `featx-lsp
 -lint -implementations` on the model to be told which features are missing and
-what each one was looked up as. The other possibility is that the component was
+what each one was looked up as. The other possibility is that the plugin was
 never registered, so the code built and installed but announced nothing.
 
 **`Fix issue(s), build and rerun the command again`.** The configuration
@@ -605,7 +865,7 @@ involved.
 ### What it means to bind a feature
 
 Binding is the act of **committing a feature's selection into the running
-system** — turning "this feature is selected" into "this feature is present and
+system** — turning "this feature is `true`" into "this feature is present and
 doing something". The feature model says what could be; binding is what makes
 it so.
 
@@ -615,14 +875,14 @@ Binding one feature does three things:
    the ament index, which says which package provides it and in which language.
    Nothing declares that mapping; it is derived from the name.
 2. **Activation** — make it present and running. Either compiled into an
-   executable that is launched, or loaded into a container and added to its
-   executor so its callbacks actually run.
+   executable that is launched, or loaded as a plugin into a host whose node it
+   is brought up on, so its callbacks actually run.
 3. **Recording** — update the configuration, so the model stays the truth about
    what is bound.
 
-That third step is why `ros2 featx load` is worth preferring over
-`ros2 component load`: the latter activates a component without recording
-anything, leaving the model disagreeing with the system it describes.
+That third step is why `ros2 featx load` is worth preferring over setting a
+host's `features` parameter yourself: the latter activates a feature without
+recording anything, leaving the model disagreeing with the system it describes.
 
 The binding clause then answers two questions, and they are independent:
 
@@ -639,24 +899,25 @@ combination does.
 
 Two things follow that are easy to miss.
 
-**The system knows which phase it is in.** `featx_binder` carries a
-`bindingTime` parameter, which becomes `Late` once the configuration is up, and
-`load` and `unload` check it before doing anything. Early and late are
+**The system knows which phase it is in.** Every host carries a `bindingTime`
+parameter, which becomes `Late` once the configuration is up, and `load` and
+`unload` check it before doing anything. Early and late are
 therefore not only labels on a model — there is a runtime notion of which
 binding phase the system is in, and a late binding is refused outside it.
 
 **A parameter is never bound on its own.** A typed feature has no binding
-clause because it is bound with the node that encloses it: it appears when that
-node appears, and the node's *mode* decides whether it can be changed
+clause because it is bound with the flag that encloses it: it appears when that
+feature appears, and the flag's *mode* decides whether it can be changed
 afterwards. That is why `read_only` in a generated parameter schema is derived
-from the binding mode of the node that receives the parameter, rather than
+from the binding mode of the flag that receives the parameter, rather than
 written by hand.
 
-Put plainly: ROS 2 gives you compile-time composition or runtime composition,
-and which one you get is decided by how the code was written. FeatX makes
-binding time and mode properties of the *feature model* instead, and the
-toolchain enforces what each combination admits — including refusing to unload
-a feature declared static, and refusing to load one that was compiled in.
+Put plainly: ROS 2 gives you compile-time composition or runtime loading, and
+which one you get is decided by how the code was written. FeatX makes binding
+time and mode properties of the *feature model* instead — the preprocessor
+binds what is static and early, pluginlib binds the rest — and the toolchain
+enforces what each combination admits, including refusing to unload a feature
+declared static and refusing to load one that was compiled in.
 
 ### What each combination does
 A feature's binding clause is not a label; it selects the mechanism that binds
@@ -664,10 +925,10 @@ it, and what can be done to it afterwards.
 
 | time | mode | how it is bound | unload |
 |---|---|---|---|
-| early | static | compiled into a manual composition and launched with the system | no — it is not a component |
-| early | dynamic | loaded into a container as a component | yes |
-| late | static | loaded into a container as a component | no — it is static |
-| late | dynamic | loaded into a container as a component | yes |
+| early | static | compiled in behind its `#ifdef` and launched with the system | no — it is not a plugin |
+| early | dynamic | loaded into a host as a plugin | yes |
+| late | static | loaded into a host as a plugin | no — it is static |
+| late | dynamic | loaded into a host as a plugin | yes |
 
 **Static and early is a compile-time decision.** `ros2 featx start_config`
 generates `featxbinder`'s `static_features.h` from the configuration, giving a
@@ -686,9 +947,9 @@ The header is generated, so editing it by hand has no lasting effect; change
 the configuration instead. `start_config` finds the workspace by searching
 upward from the current directory, and `--workspace` overrides that.
 
-**Everything else is bound at runtime** with `ros2 featx load`, as a component
-in whichever language implements it. `ros2 featx unload` reverses that, except
-for a static feature: being static is precisely the claim that it will not be
+**Everything else is bound at runtime** with `ros2 featx load`, as a plugin in
+whichever language implements it. `ros2 featx unload` reverses that, except for
+a static feature: being static is precisely the claim that it will not be
 rebound, so unloading one is refused.
 
 ```
@@ -703,17 +964,21 @@ A typed feature is a ROS parameter, and it is declared once in the model rather
 than restated in each package's own schema:
 
 ```
-xor navigation : node {static early} ?
+xor navigation : flag {static early} ?
     vel_max : double (1.6) bounds<0.0, 3.0>
-    to_loading : node {dynamic late}
+    to_loading : flag {dynamic late}
 ```
 
 `featx-lsp -sync` renders that as a
 [generate_parameter_library](https://github.com/PickNikRobotics/generate_parameter_library)
-specification and delivers it to the package that builds the node, which
-generates C++ enforcing both the default and the bounds. Setting `vel_max` to
-`9.9` on a running node is then rejected, because the model said
-`bounds<0.0, 3.0>`.
+specification and delivers it to the package that builds the feature, which
+generates C++ enforcing both the default and the bounds. Setting
+`to_loading.vel_max` to `9.9` on the running host is then rejected, because the
+model said `bounds<0.0, 3.0>`.
+
+The specification is keyed on the feature's name, which is also the prefix its
+`ParamListener` is given: a feature is a class on a shared host, so its
+parameters sit beneath its own name rather than being the host's.
 
 Each validator is written by the name `generate_parameter_library` gives it, so
 the model and the schema use the same word: `bounds<0.0, 3.0>` admits both
@@ -728,33 +993,63 @@ ends, the second gives the permitted values and so their lengths, and anything
 written beside either would state a limit the parameter already has. Write the
 comparison pair when one end is open, or the enumeration you actually mean.
 
-Whether a parameter can be changed once set follows its node's binding mode,
-and the schema says so either way: `read_only: true` under a `static` node,
+Whether a parameter can be changed once set follows its flag's binding mode,
+and the schema says so either way: `read_only: true` under a `static` flag,
 which cannot be rebound, and `read_only: false` under a `dynamic` one.
 
 A parameter written at a grouping belongs to each of its alternatives, since
-those are the nodes that run and a ROS parameter belongs to one node.
+those are the features that run and a parameter is declared beneath one
+feature's name.
 
 ### Feature binding in both languages
-ROS 2 provides no rclpy counterpart to `rclcpp_components`: a container binds C++ composable nodes through `class_loader`, which has no Python equivalent. FeatX closes that gap with `rclpy_components`, a container that serves the same `composition_interfaces` contract (`LoadNode`, `UnloadNode`, `ListNodes`) over the same service names, so the standard tooling drives it:
+
+ROS 2 provides no rclpy counterpart to `pluginlib`: loading a class by name at
+runtime goes through `class_loader`, which has no Python equivalent. FeatX
+closes that gap with `py_pluginlib`, a class loader that reads the same ament
+resource index and the same description files, with the same API:
+
+```python
+from py_pluginlib import ClassLoader
+from featxbinder_py import FeatureBase
+
+loader = ClassLoader('featxbinder_py', FeatureBase)
+feature = loader.create_instance('py_plugin_executor/Boot')
+feature.initialize(node, 'boot')
+```
+
+A plugin advertises itself through the resource index, under the package owning
+the base class it derives from — `featxbinder__pluginlib__plugin` for C++,
+`featxbinder_py__py_pluginlib__plugin` for Python — so a feature's implementing
+package and language are discovered rather than declared. `ros2 featx
+load`/`unload` consult both, look the feature's node up in the mapping and
+name the feature to that node, which means both languages take one code path.
+
+A host takes that one instruction, and answers with what it actually has up:
 
 ```
-ros2 component load /featx_py_container py_plugin_executor featx_plugin::Boot
-ros2 component list
-ros2 component unload /featx_py_container 1
+ros2 param get /navigation bound                        # what is bound
+ros2 param set /navigation features "['to_loading']"    # ask for a feature
 ```
 
-Components advertise themselves through the ament resource index — `rclcpp_components` for C++, `rclpy_components` for Python — so a feature's implementing package and language are discovered rather than declared. `ros2 featx load`/`unload` consult that index and load into the matching container, which means both languages take one code path.
+The two lists are kept apart because asking for a feature and having it are not
+the same thing: a plugin whose constructor throws is taken back out of both,
+with the reason in the host's log, which is how `featx load` reports a failure
+rather than claiming success.
 
-Prefer the verbs over the commands above: only they validate the feature model before binding and record the resulting selection state.
+Prefer the verbs over setting the parameter yourself: only they validate the
+feature model before binding, bring a feature's requirements with it, and
+record the resulting selection state. They also set the value over the host's
+parameter service rather than through `ros2 param set`, which is what lets the
+last feature go: a command line says `[]` without saying what kind of empty
+list it is, and a host that holds a list of names refuses anything else.
 
-The two languages are equal for everything bound at runtime: the same verbs,
-the same containers, the same contract. They are not equal everywhere, and two
-differences are irreducible rather than unfinished.
+The two languages are equal for everything bound at runtime: the same base
+class, the same two methods, the same verbs. They are not equal everywhere, and
+two differences are irreducible rather than unfinished.
 
 **A Python feature cannot be bound `static early`.** That binding is
 implemented by the preprocessor: `static_features.h` defines a macro per
-selected feature, and the manual composition is compiled behind `#ifdef`, which
+selected feature, and the feature's class is compiled behind `#ifdef`, which
 is what makes a deselected feature absent from the binary. Python has no
 compile step, so there is nothing to leave out. `boot` and `init_checks` are
 `static late` for this reason, not by preference.
@@ -771,11 +1066,11 @@ available to both.
 the model rather than becoming a deployment that quietly carries a feature it
 was configured without.
 
-**A C++ component genuinely unloads, and a Python one does not quite.** Its
+**A C++ plugin genuinely unloads, and a Python one does not quite.** Its
 library can be closed; Python has no `dlclose`, so unbinding an rclpy feature
-stops its callbacks and destroys its node, but the imported module stays
-resident. The feature is unbound in every way that is observable over ROS, and
-the memory is not reclaimed.
+calls its `shutdown`, drops the instance and makes the loader forget the class,
+but the imported module stays resident. The feature is unbound in every way
+that is observable over ROS, and the memory is not reclaimed.
 
 ## Project Website
 https://jgyimah.github.io/featx/

@@ -1,26 +1,26 @@
 RB-1-BASE:
-    xor navigation : node {static early} ?
+    xor navigation : flag {static early} ?
         navigation_mode : string ("autonomous") 
             one_of<"autonomous", "manual">
         vel_min : double (0.5) 
             lt_eq<1>
         vel_max : double (1.6) 
             bounds<1.5, 3.0>
-        to_loading : node {dynamic late}
+        to_loading : flag {dynamic late}
             [square && attach && lift]
-        to_delivery : node {dynamic late}
+        to_delivery : flag {dynamic late}
             [circular && drop]
-        to_base : node {dynamic late}
-    xor elevator : node {static early} ?
-        lift : node {dynamic late}
-        drop : node {dynamic late}
-    xor footprint : node {static early} ?
-        circular : node {dynamic late}
-        square : node {dynamic late}
-    shelf : node {static early} ?
-        attach : node {dynamic late} ?
-    init_checks : node {static late}
+        to_base : flag {dynamic late}
+    xor elevator : flag {static early} ?
+        lift : flag {dynamic late}
+        drop : flag {dynamic late}
+    xor footprint : flag {static early} ?
+        circular : flag {dynamic late}
+        square : flag {dynamic late}
+    shelf : flag {static early} ?
+        attach : flag {dynamic late} ?
+    init_checks : flag {static late}
         [boot && pose]
-    localization : node {static late}
-        pose : node {static late}
-    boot : node {static late}
+    localization : flag {static late}
+        pose : flag {static late}
+    boot : flag {static late}

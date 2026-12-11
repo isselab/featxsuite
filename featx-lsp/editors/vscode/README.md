@@ -66,11 +66,12 @@ Open `featxcli/featxcli/model/configs.ftx`. You should get:
 - the outline in the Explorer's **Outline** pane
 - hover over a feature name showing its binding and its model declaration
 - `F12` on a feature name jumping to `features.ftx`
-- completion offering `static`/`dynamic`/`early`/`late` after the colon, and
-  unconfigured feature names at the start of a line
+- completion offering `static`/`dynamic`/`early`/`late` inside the braces,
+  `true`/`false` after a feature name, and unconfigured feature names at the start
+  of a line
 
 To confirm the diagnostics are live, change a binding to one the model does not
-allow — `navigation *: dynamic early` — and the line should be marked.
+allow — `navigation true {dynamic early}` — and the line should be marked.
 
 If nothing happens, run **FeatX: Restart Language Server** from the command
 palette, then check the **FeatX** output channel. Setting

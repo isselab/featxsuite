@@ -4,9 +4,9 @@
 // available features, the type of each and the bindings it allows:
 //
 //	RB-1-BASE:
-//	    xor navigation : node {static early} ?
-//	        vel_max : number (1.6)
-//	        to_loading : node {dynamic late}
+//	    xor navigation : flag {static early} ?
+//	        vel_max : double (1.6)
+//	        to_loading : flag {dynamic late}
 //	            [square && attach && lift]
 //
 // A model entry is `[grouping] name : type [{mode time}] [(value)] [?]`, where
@@ -15,15 +15,16 @@
 // constraints: `[a && b]` requires, `![a]` excludes.
 //
 // A feature configuration selects from that tree and fixes the binding each
-// node is actually given:
+// flag is actually given:
 //
 //	feature_config:
-//	    navigation *{static early}
-//	    vel_max *
+//	    navigation true {static early}
+//	    vel_max true
 //
-// A configuration entry is `name [marker] [{mode time}] [(value)]`: it
-// restates neither the type nor the grouping, `*` marks the feature selected,
-// and a typed parameter takes no binding because it is bound with its node.
+// A configuration entry is `name [true|false] [{mode time}] [(value)]`: it
+// restates neither the type nor the grouping, `true` and `false` say whether
+// the feature is selected, and a typed parameter takes no binding because it is
+// bound with the flag that encloses it.
 //
 // Nesting is expressed with indentation in both dialects.
 package ftx
@@ -60,13 +61,14 @@ func (k Kind) String() string {
 	}
 }
 
-// Type is a feature's declared type. A node feature is a bindable unit of
-// behaviour; the others are typed parameters of the node that encloses them.
+// Type is a feature's declared type. A flag feature is a bindable unit of
+// behaviour — a class, switched on or off by a configuration; the others are
+// typed parameters of the flag that encloses them.
 type Type int
 
 const (
 	TypeUnset Type = iota
-	TypeNode
+	TypeFlag
 	TypeBool
 	TypeInt
 	TypeDouble
@@ -80,7 +82,7 @@ const (
 // typeNames is the surface spelling of each type, which is also the spelling
 // generate_parameter_library uses, so no translation is needed when emitting.
 var typeNames = map[Type]string{
-	TypeNode:        "node",
+	TypeFlag:        "flag",
 	TypeBool:        "bool",
 	TypeInt:         "int",
 	TypeDouble:      "double",
@@ -99,7 +101,7 @@ func TypeNamed(word string) (Type, bool) { return typeFrom(word) }
 
 // IsValue reports whether the type carries a value rather than behaviour.
 func (t Type) IsValue() bool {
-	return t != TypeUnset && t != TypeNode
+	return t != TypeUnset && t != TypeFlag
 }
 
 // IsArray reports whether the type holds a list of values.
@@ -504,9 +506,13 @@ type Feature struct {
 	GroupingRange Range
 
 	Optional    bool // `?`, only meaningful in a model
-	Selected    bool // `*`, only meaningful in a configuration
+	Selected    bool // `true` rather than `false`, only meaningful in a configuration
 	HasMarker   bool
 	MarkerRange Range
+
+	// MarkerText is the marker as it was written — `?`, `true` or `false` — so a
+	// diagnostic can quote what is there rather than what was expected.
+	MarkerText string
 
 	// IsRoot marks the topmost feature of a model, which is declared as
 	// `NAME:` and needs no type: nothing binds or configures it.
@@ -515,9 +521,9 @@ type Feature struct {
 	Type      Type
 	TypeRange Range
 
-	// Bindings are written in braces and are mandatory on a node, which has
+	// Bindings are written in braces and are mandatory on a flag, which has
 	// nothing else to say when it is bound. A value feature without them is
-	// bound with the node that encloses it.
+	// bound with the flag that encloses it.
 	HasBindings bool
 	Mode        Mode
 	ModeRange   Range
@@ -637,9 +643,9 @@ func (f *Feature) Binding() string {
 	return fmt.Sprintf("%s %s", f.Mode, f.Time)
 }
 
-// BindingNode walks outwards to the node whose bindings govern this feature,
+// BindingOwner walks outwards to the flag whose bindings govern this feature,
 // which is the feature itself when it declares its own.
-func (f *Feature) BindingNode() *Feature {
+func (f *Feature) BindingOwner() *Feature {
 	for n := f; n != nil; n = n.Parent {
 		if n.HasBindings {
 			return n

@@ -6,7 +6,7 @@ import "testing"
 // carrying several.
 func TestFormatPreservesEveryValidatorForm(t *testing.T) {
 	src := `RB-1-BASE:
-    demo : node {dynamic late}
+    demo : flag {dynamic late}
         a : double (1.5) bounds<0.0, 3.0>
         b : double (1.0) gt<0.0>
         c : double (1.0) gt_eq<0.0>
@@ -35,7 +35,7 @@ func TestFormatPreservesEveryValidatorForm(t *testing.T) {
 // on the parameter's line stays there, and one written beneath stays beneath.
 func TestFormatKeepsValidatorsWhereTheyWereWritten(t *testing.T) {
 	src := `RB-1-BASE:
-    demo : node {dynamic late}
+    demo : flag {dynamic late}
         inline : double (1.5) bounds<0.0, 3.0>
         beneath : string ("autonomous")
             one_of<"autonomous", "manual">

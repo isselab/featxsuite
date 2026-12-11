@@ -9,12 +9,12 @@
 # whatever you are working on, and discard anything staged. You do not import
 # the repository you are standing in.
 #
-# rclpy_components is kept separately because nothing in it depends on FeatX:
-# it supplies for rclpy what rclcpp_components supplies for rclcpp, and is
-# offered to ros2/rclpy under issue 575. Should it be released into a ROS
-# distribution, drop this entry and let rosdep resolve it.
+# py_pluginlib is kept separately because nothing in it depends on FeatX: it
+# supplies for Python what pluginlib supplies for C++, a class loader reading
+# the ament resource index. Should it be released into a ROS distribution,
+# drop this entry and let rosdep resolve it.
 repositories:
-  rclpy_components:
+  py_pluginlib:
     type: git
-    url: git@github.com:JGyimah/rclpy_components.git
+    url: https://github.com/JGyimah/py_pluginlib.git
     version: main

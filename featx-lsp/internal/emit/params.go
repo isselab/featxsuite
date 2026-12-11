@@ -22,13 +22,18 @@ func IsGenerated(body []byte) bool {
 }
 
 // ParamFile is one generate_parameter_library specification, covering the
-// parameters of a single node.
+// parameters of a single flag.
+//
+// The specification's root key is the flag's own name, which is also the
+// prefix the plugin passes to its generated ParamListener: a feature is a
+// class hosted by the binder's node, so its parameters are declared on that
+// node beneath the feature's name.
 type ParamFile struct {
-	Node string // the node whose parameters these are
+	Feature string // the flag whose parameters these are
 
-	// Enclosing names the nodes above this one, nearest first. A node is not
+	// Enclosing names the flags above this one, nearest first. A flag is not
 	// always a package: a grouping is built as one, and the alternatives it
-	// groups are components inside it. When nothing is named after the node
+	// groups are plugins inside it. When nothing is named after the flag
 	// itself, these say where to look next.
 	Enclosing []string
 
@@ -38,25 +43,26 @@ type ParamFile struct {
 // FileName is what the specification is called wherever it is written. The
 // name is derived here so that printing it and writing it cannot disagree.
 func (p ParamFile) FileName() string {
-	return p.Node + "_params.yaml"
+	return p.Feature + "_params.yaml"
 }
 
 // Params renders the typed parameters of a feature model as
-// generate_parameter_library specifications, one per node that declares any.
+// generate_parameter_library specifications, one per flag that declares any.
 //
 // The DSL's type names were chosen to match the library's, so no translation
 // is needed. Two things are derived rather than written: `description` is
-// always blank, and `read_only` states the binding mode of the node the
+// always blank, and `read_only` states the binding mode of the flag the
 // parameter ends up on — true for static, false for dynamic — since a
-// statically bound node cannot be rebound and so neither can its parameters.
+// statically bound flag cannot be rebound and so neither can its parameters.
 //
 // A grouping is a choice point rather than a worker: its children are the
 // alternatives, and it is one of them that runs. A parameter written at a
 // grouping therefore describes whichever alternative was selected, so it is
 // declared on each of them instead of on the grouping. Without this a value
-// like a maximum velocity would be declared on the node that does not move,
-// where the nodes that do move cannot see it: ROS parameters belong to one
-// node, and a grouping's children are nodes of their own.
+// like a maximum velocity would be declared under the feature that does not
+// move, where the ones that do move would not find it: a parameter is
+// declared beneath one feature's name, and a grouping's children are
+// features of their own.
 func Params(f *ftx.File) ([]ParamFile, error) {
 	if f.Kind != ftx.KindModel {
 		return nil, fmt.Errorf("emit: expected a feature model, got a %s", f.Kind)
@@ -69,10 +75,10 @@ func Params(f *ftx.File) ([]ParamFile, error) {
 	var walk func(ft *ftx.Feature, inherited []*ftx.Feature, above []string)
 	walk = func(ft *ftx.Feature, inherited []*ftx.Feature, above []string) {
 		own := parametersOf(ft)
-		children := nodesOf(ft)
+		children := flagsOf(ft)
 
 		under := above
-		if ft.Type == ftx.TypeNode {
+		if ft.Type == ftx.TypeFlag {
 			under = concatNames([]string{ft.Name}, above)
 		}
 
@@ -87,15 +93,15 @@ func Params(f *ftx.File) ([]ParamFile, error) {
 			return
 		}
 
-		if declared := concat(inherited, own); ft.Type == ftx.TypeNode && len(declared) > 0 {
+		if declared := concat(inherited, own); ft.Type == ftx.TypeFlag && len(declared) > 0 {
 			out = append(out, ParamFile{
-				Node:      ft.Name,
+				Feature:   ft.Name,
 				Enclosing: above,
-				YAML:      renderNode(ft, declared),
+				YAML:      renderFlag(ft, declared),
 			})
 		}
 
-		// A plain node is not a choice point: it owns its parameters, and its
+		// A plain flag is not a choice point: it owns its parameters, and its
 		// children own theirs.
 		for _, child := range children {
 			walk(child, nil, under)
@@ -106,7 +112,7 @@ func Params(f *ftx.File) ([]ParamFile, error) {
 		walk(ft, nil, nil)
 	}
 
-	sort.Slice(out, func(i, j int) bool { return out[i].Node < out[j].Node })
+	sort.Slice(out, func(i, j int) bool { return out[i].Feature < out[j].Feature })
 	return out, nil
 }
 
@@ -126,22 +132,22 @@ func concatNames(a, b []string) []string {
 	return append(append(out, a...), b...)
 }
 
-// nodesOf returns a feature's immediate children that are nodes, in source
+// flagsOf returns a feature's immediate children that are flags, in source
 // order.
-func nodesOf(ft *ftx.Feature) []*ftx.Feature {
+func flagsOf(ft *ftx.Feature) []*ftx.Feature {
 	var out []*ftx.Feature
 	for _, child := range ft.Children {
-		if child.Type == ftx.TypeNode {
+		if child.Type == ftx.TypeFlag {
 			out = append(out, child)
 		}
 	}
 	return out
 }
 
-// parametersOf returns a node's immediate typed parameters, in source order.
-func parametersOf(node *ftx.Feature) []*ftx.Feature {
+// parametersOf returns a flag's immediate typed parameters, in source order.
+func parametersOf(flag *ftx.Feature) []*ftx.Feature {
 	var out []*ftx.Feature
-	for _, child := range node.Children {
+	for _, child := range flag.Children {
 		if child.Type.IsValue() {
 			out = append(out, child)
 		}
@@ -149,11 +155,11 @@ func parametersOf(node *ftx.Feature) []*ftx.Feature {
 	return out
 }
 
-func renderNode(node *ftx.Feature, params []*ftx.Feature) []byte {
+func renderFlag(flag *ftx.Feature, params []*ftx.Feature) []byte {
 	var sb strings.Builder
 
 	sb.WriteString(Preamble)
-	sb.WriteString(node.Name + ":\n")
+	sb.WriteString(flag.Name + ":\n")
 
 	for _, p := range params {
 		sb.WriteString("  " + p.Name + ":\n")
@@ -167,17 +173,17 @@ func renderNode(node *ftx.Feature, params []*ftx.Feature) []byte {
 		// human to fill in rather than invented here.
 		sb.WriteString("    description: \"\"\n")
 
-		// A statically bound node is fixed once bound, so its parameters are
+		// A statically bound flag is fixed once bound, so its parameters are
 		// not reconfigurable either; a dynamic one's stay reconfigurable.
 		// Both are written out rather than leaning on the generator's default
 		// for the false case, so that a specification states what the model
 		// says instead of leaving it to be inferred from an absence.
 		//
-		// This follows the node the specification is being written for, not
+		// This follows the flag the specification is being written for, not
 		// the parameter's place in the model: a parameter handed down from a
 		// grouping belongs to the alternative that received it, and is as
 		// reconfigurable as that alternative is.
-		switch node.Mode {
+		switch flag.Mode {
 		case ftx.ModeStatic:
 			sb.WriteString("    read_only: true\n")
 		case ftx.ModeDynamic:

@@ -20,10 +20,10 @@ func validatorNames(items []lsp.CompletionItem) []string {
 }
 
 const completionModel = `RB-1-BASE:
-    demo : node {dynamic late}
+    demo : flag {dynamic late}
         vel : double (1.5)
         mode : string (autonomous)
-        inner : node {dynamic late}
+        inner : flag {dynamic late}
 `
 
 // Only the validators that can apply to the parameter's type are offered, so
@@ -56,14 +56,14 @@ func TestCompletionOffersValidatorsForTheType(t *testing.T) {
 	}
 }
 
-// A node is bound rather than valued, so it carries no validator and none is
+// A flag is bound rather than valued, so it carries no validator and none is
 // suggested for one.
-func TestCompletionOffersNoValidatorForANode(t *testing.T) {
+func TestCompletionOffersNoValidatorForAFlag(t *testing.T) {
 	file := ftx.Parse(completionModel)
 	s := &Server{}
 
-	if got := validatorNames(s.completionsFor(file, "f.ftx", "        inner : node {dynamic late} ", 4)); len(got) != 0 {
-		t.Errorf("offered %v for a node", got)
+	if got := validatorNames(s.completionsFor(file, "f.ftx", "        inner : flag {dynamic late} ", 4)); len(got) != 0 {
+		t.Errorf("offered %v for a flag", got)
 	}
 }
 
@@ -126,5 +126,23 @@ func TestCompletionInsertsValidatorBrackets(t *testing.T) {
 		if it.InsertText != want {
 			t.Errorf("%s inserts %q, want %q", it.Label, it.InsertText, want)
 		}
+	}
+}
+
+// A configuration switches every feature with a word, so after a name it is
+// those words that are offered rather than more names.
+func TestCompletionOffersTheSwitchWords(t *testing.T) {
+	file := ftx.Parse("navigation true {static early}\nvel_max ")
+	s := &Server{}
+
+	var got []string
+	for _, it := range s.completionsFor(file, "c.ftx", "vel_max ", 1) {
+		if it.Detail == "selection" {
+			got = append(got, it.Label)
+		}
+	}
+
+	if strings.Join(got, " ") != "true false" {
+		t.Errorf("got %v, want [true false]", got)
 	}
 }

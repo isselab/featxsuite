@@ -44,8 +44,8 @@ func TestParseRequiresConstraint(t *testing.T) {
 }
 
 func TestParseExcludesConstraint(t *testing.T) {
-	f := Parse("M:\n    a : node {static early}\n        ![b && c]\n" +
-		"    b : node {static early}\n    c : node {static early}\n")
+	f := Parse("M:\n    a : flag {static early}\n        ![b && c]\n" +
+		"    b : flag {static early}\n    c : flag {static early}\n")
 
 	if errs := errorsOf(f.Diagnostics); len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
@@ -64,8 +64,8 @@ func TestParseExcludesConstraint(t *testing.T) {
 }
 
 func TestParseDisjunctiveConstraint(t *testing.T) {
-	f := Parse("M:\n    a : node {static early}\n        [b || c]\n" +
-		"    b : node {static early}\n    c : node {static early}\n")
+	f := Parse("M:\n    a : flag {static early}\n        [b || c]\n" +
+		"    b : flag {static early}\n    c : flag {static early}\n")
 
 	if errs := errorsOf(f.Diagnostics); len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
@@ -78,7 +78,7 @@ func TestParseDisjunctiveConstraint(t *testing.T) {
 }
 
 func TestParseSingleOperandConstraint(t *testing.T) {
-	f := Parse("M:\n    a : node {static early}\n        [b]\n    b : node {static early}\n")
+	f := Parse("M:\n    a : flag {static early}\n        [b]\n    b : flag {static early}\n")
 
 	if errs := errorsOf(f.Diagnostics); len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
@@ -96,8 +96,8 @@ func TestParseSingleOperandConstraint(t *testing.T) {
 }
 
 func TestParseSeveralConstraintLines(t *testing.T) {
-	f := Parse("M:\n    a : node {static early}\n        [b]\n    ![c]\n" +
-		"    b : node {static early}\n    c : node {static early}\n")
+	f := Parse("M:\n    a : flag {static early}\n        [b]\n    ![c]\n" +
+		"    b : flag {static early}\n    c : flag {static early}\n")
 
 	if errs := errorsOf(f.Diagnostics); len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
@@ -113,8 +113,8 @@ func TestParseSeveralConstraintLines(t *testing.T) {
 }
 
 func TestParseOperandRangesPointAtEachName(t *testing.T) {
-	f := Parse("M:\n    a : node {static early}\n        [bb && ccc]\n" +
-		"    bb : node {static early}\n    ccc : node {static early}\n")
+	f := Parse("M:\n    a : flag {static early}\n        [bb && ccc]\n" +
+		"    bb : flag {static early}\n    ccc : flag {static early}\n")
 
 	a, _ := f.Lookup("a")
 
@@ -133,37 +133,37 @@ func TestParseConstraintErrors(t *testing.T) {
 	}{
 		{
 			name: "no operands",
-			src:  "M:\n    a : node {static early}\n        []\n",
+			src:  "M:\n    a : flag {static early}\n        []\n",
 			want: "a constraint needs at least one feature name",
 		},
 		{
 			name: "trailing connective",
-			src:  "M:\n    a : node {static early}\n        [b &&]\n    b : node {static early}\n",
+			src:  "M:\n    a : flag {static early}\n        [b &&]\n    b : flag {static early}\n",
 			want: `a constraint cannot end with "&&"`,
 		},
 		{
 			name: "leading connective",
-			src:  "M:\n    a : node {static early}\n        [&& b]\n    b : node {static early}\n",
+			src:  "M:\n    a : flag {static early}\n        [&& b]\n    b : flag {static early}\n",
 			want: `expected a feature name before "&&"`,
 		},
 		{
 			name: "missing connective",
-			src:  "M:\n    a : node {static early}\n        [b c]\n    b : node {static early}\n    c : node {static early}\n",
+			src:  "M:\n    a : flag {static early}\n        [b c]\n    b : flag {static early}\n    c : flag {static early}\n",
 			want: `expected "&&" or "||" between feature names, found "c"`,
 		},
 		{
 			name: "mixed connectives",
-			src:  "M:\n    a : node {static early}\n        [b && c || d]\n    b : node {static early}\n    c : node {static early}\n    d : node {static early}\n",
+			src:  "M:\n    a : flag {static early}\n        [b && c || d]\n    b : flag {static early}\n    c : flag {static early}\n    d : flag {static early}\n",
 			want: `a constraint cannot mix "&&" and "||"; split it into separate constraints`,
 		},
 		{
 			name: "unclosed bracket",
-			src:  "M:\n    a : node {static early}\n        [b\n",
+			src:  "M:\n    a : flag {static early}\n        [b\n",
 			want: `unclosed "[" in a constraint`,
 		},
 		{
 			name: "bang without a bracket",
-			src:  "M:\n    a : node {static early}\n    !b\n",
+			src:  "M:\n    a : flag {static early}\n    !b\n",
 			want: `expected "[" after "!" to write an exclusion`,
 		},
 		{
@@ -173,8 +173,8 @@ func TestParseConstraintErrors(t *testing.T) {
 		},
 		{
 			name: "type keyword as an operand",
-			src:  "M:\n    a : node {static early}\n        [node]\n",
-			want: `"node" is not a valid feature name in a constraint`,
+			src:  "M:\n    a : flag {static early}\n        [flag]\n",
+			want: `"flag" is not a valid feature name in a constraint`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -187,7 +187,7 @@ func TestParseConstraintErrors(t *testing.T) {
 
 func TestParseConstraintIndentationMismatch(t *testing.T) {
 	// Level with its feature rather than beneath it.
-	f := Parse("M:\n    a : node {static early}\n    [b]\n    b : node {static early}\n")
+	f := Parse("M:\n    a : flag {static early}\n    [b]\n    b : flag {static early}\n")
 
 	want := `a constraint is written beneath the feature it applies to: indent it past "a" at 4 columns`
 	if !hasMessage(f.Diagnostics, want) {
@@ -202,28 +202,28 @@ func TestAnalyzeShapeChecks(t *testing.T) {
 		want string
 	}{
 		{
-			name: "node with a value",
-			src:  "M:\n    a : node {static early} (3)\n",
-			want: `a node has no value of its own; "()" belongs on a parameter`,
+			name: "flag with a value",
+			src:  "M:\n    a : flag {static early} (3)\n",
+			want: `a flag has no value of its own; "()" belongs on a parameter`,
 		},
 		{
 			name: "value feature with children",
-			src:  "M:\n    a : node {static early}\n        n : double (1)\n            m : double (2)\n",
-			want: `"n" is a double and cannot contain features; only a node can`,
+			src:  "M:\n    a : flag {static early}\n        n : double (1)\n            m : double (2)\n",
+			want: `"n" is a double and cannot contain features; only a flag can`,
 		},
 		{
 			name: "top-level value feature",
 			src:  "M:\n    n : double (1)\n",
-			want: `"n" is a double but no enclosing node is bound with it`,
+			want: `"n" is a double but no enclosing flag is bound with it`,
 		},
 		{
 			name: "ill-typed number",
-			src:  "M:\n    a : node {static early}\n        n : double (fast)\n",
+			src:  "M:\n    a : flag {static early}\n        n : double (fast)\n",
 			want: `"fast" is not a double`,
 		},
 		{
 			name: "ill-typed bool",
-			src:  "M:\n    a : node {static early}\n        b : bool (yes)\n",
+			src:  "M:\n    a : flag {static early}\n        b : bool (yes)\n",
 			want: `"yes" is not a bool: expected true or false`,
 		},
 	} {
@@ -237,7 +237,7 @@ func TestAnalyzeShapeChecks(t *testing.T) {
 }
 
 func TestAnalyzeAcceptsWellTypedValues(t *testing.T) {
-	src := "M:\n    a : node {static early}\n" +
+	src := "M:\n    a : flag {static early}\n" +
 		"        n : double (-2.5e3)\n        s : string (a b c)\n        b : bool (false)\n"
 
 	for _, d := range Analyze(Parse(src)) {
@@ -255,60 +255,60 @@ func TestAnalyzeConstraintChecks(t *testing.T) {
 	}{
 		{
 			name: "undeclared operand",
-			src:  "M:\n    a : node {static early}\n        [ghost]\n",
+			src:  "M:\n    a : flag {static early}\n        [ghost]\n",
 			want: `feature "ghost" is not declared in this feature model`,
 		},
 		{
 			name: "requires itself",
-			src:  "M:\n    a : node {static early}\n        [a]\n",
+			src:  "M:\n    a : flag {static early}\n        [a]\n",
 			want: `feature "a" requires itself`,
 		},
 		{
 			name: "excludes itself",
-			src:  "M:\n    a : node {static early}\n        ![a]\n",
+			src:  "M:\n    a : flag {static early}\n        ![a]\n",
 			want: `feature "a" excludes itself`,
 		},
 		{
 			name: "requires and excludes the same feature",
-			src:  "M:\n    a : node {static early}\n        [b]\n    ![b]\n    b : node {static early}\n",
+			src:  "M:\n    a : flag {static early}\n        [b]\n    ![b]\n    b : flag {static early}\n",
 			want: `feature "a" both requires and excludes "b"`,
 		},
 		{
 			name: "duplicate operand",
-			src:  "M:\n    a : node {static early}\n        [b && b]\n    b : node {static early}\n",
+			src:  "M:\n    a : flag {static early}\n        [b && b]\n    b : flag {static early}\n",
 			want: `"b" is listed twice in the same constraint on "a"`,
 		},
 		{
 			name: "requires an enclosing feature",
-			src:  "M:\n    a : node {static early}\n        b : node {static early}\n            [a]\n",
+			src:  "M:\n    a : flag {static early}\n        b : flag {static early}\n            [a]\n",
 			want: `"a" encloses "b", so requiring it is redundant`,
 		},
 		{
 			name: "requires both a feature and its ancestor",
-			src: "M:\n    a : node {static early}\n        [b && c]\n" +
-				"    b : node {static early}\n        c : node {static early}\n",
+			src: "M:\n    a : flag {static early}\n        [b && c]\n" +
+				"    b : flag {static early}\n        c : flag {static early}\n",
 			want: `"b" encloses "c", which "a" also requires, so listing it is redundant`,
 		},
 		{
 			name: "excludes a descendant",
-			src:  "M:\n    a : node {static early}\n        ![b]\n        b : node {static early}\n",
+			src:  "M:\n    a : flag {static early}\n        ![b]\n        b : flag {static early}\n",
 			want: `"a" and "b" are nested within one another, so excluding makes the inner one unselectable`,
 		},
 		{
 			name: "or in an exclusion",
-			src: "M:\n    a : node {static early}\n        ![b || c]\n" +
-				"    b : node {static early}\n    c : node {static early}\n",
+			src: "M:\n    a : flag {static early}\n        ![b || c]\n" +
+				"    b : flag {static early}\n    c : flag {static early}\n",
 			want: `"||" in an exclusion has no effect: every operand is forbidden either way`,
 		},
 		{
 			name: "two-feature cycle",
-			src:  "M:\n    a : node {static early}\n        [b]\n    b : node {static early}\n        [a]\n",
+			src:  "M:\n    a : flag {static early}\n        [b]\n    b : flag {static early}\n        [a]\n",
 			want: `requirement cycle: a requires b requires a`,
 		},
 		{
 			name: "three-feature cycle",
-			src: "M:\n    a : node {static early}\n        [b]\n" +
-				"    b : node {static early}\n    [c]\n    c : node {static early}\n        [a]\n",
+			src: "M:\n    a : flag {static early}\n        [b]\n" +
+				"    b : flag {static early}\n    [c]\n    c : flag {static early}\n        [a]\n",
 			want: `requirement cycle: a requires b requires c requires a`,
 		},
 	} {
@@ -324,8 +324,8 @@ func TestAnalyzeConstraintChecks(t *testing.T) {
 // TestAnalyzeDisjunctionIsNotACycle checks that an escape route stops a loop
 // from being reported: a || requirement can be satisfied another way.
 func TestAnalyzeDisjunctionIsNotACycle(t *testing.T) {
-	src := "M:\n    a : node {static early}\n        [b || c]\n" +
-		"    b : node {static early}\n    [a]\n    c : node {static early}\n"
+	src := "M:\n    a : flag {static early}\n        [b || c]\n" +
+		"    b : flag {static early}\n    [a]\n    c : flag {static early}\n"
 
 	for _, d := range Analyze(Parse(src)) {
 		if d.Severity == SeverityError {
@@ -335,7 +335,7 @@ func TestAnalyzeDisjunctionIsNotACycle(t *testing.T) {
 }
 
 func TestAnalyzeWarnsOnConstraintsInConfig(t *testing.T) {
-	f := Parse("a *{static early}\n[b]\n")
+	f := Parse("a true {static early}\n[b]\n")
 
 	want := `"[...]" is a constraint on the feature model and has no meaning in a configuration`
 	if got := Analyze(f); !hasMessage(got, want) {
@@ -351,10 +351,10 @@ func TestAnalyzeAcceptsTheRealModel(t *testing.T) {
 	}
 }
 
-// TestCrossCheckParameterTakesNoBinding: a parameter is bound with the node it
+// TestCrossCheckParameterTakesNoBinding: a parameter is bound with the flag it
 // belongs to, so a configuration gives it a selection but not a binding.
 func TestCrossCheckParameterTakesNoBinding(t *testing.T) {
-	cfg := Parse("vel_max *{dynamic late}\n")
+	cfg := Parse("vel_max true {dynamic late}\n")
 
 	want := `"vel_max" is a double parameter of "navigation" and is bound with it, ` +
 		`so it takes no binding of its own`
@@ -363,22 +363,22 @@ func TestCrossCheckParameterTakesNoBinding(t *testing.T) {
 	}
 }
 
-// TestCrossCheckNodeNeedsABinding is the mirror: the type decides which form
+// TestCrossCheckFlagNeedsABinding is the mirror: the type decides which form
 // an entry takes, and the parser cannot tell because a configuration declares
 // no types.
-func TestCrossCheckNodeNeedsABinding(t *testing.T) {
-	cfg := Parse("navigation *\n")
+func TestCrossCheckFlagNeedsABinding(t *testing.T) {
+	cfg := Parse("navigation true\n")
 
-	want := `node "navigation" must be configured with a binding, as in "navigation *{static early}"`
+	want := `flag "navigation" must be configured with a binding, as in "navigation true {static early}"`
 	if got := CrossCheck(cfg, Parse(modelSrc)); !hasMessage(got, want) {
 		t.Errorf("missing diagnostic %q; got %v", want, messages(got))
 	}
 }
 
-// TestCrossCheckSelectionReachesParameters: a parameter is part of its node, so
-// selecting the node selects the parameter too.
+// TestCrossCheckSelectionReachesParameters: a parameter is part of its flag, so
+// selecting the flag selects the parameter too.
 func TestCrossCheckSelectionReachesParameters(t *testing.T) {
-	omitted := Parse("navigation *{static early}\n")
+	omitted := Parse("navigation true {static early}\n")
 
 	want := `"navigation" is selected, so its double parameter "vel_max" must be selected too, ` +
 		`but this configuration omits it`
@@ -386,7 +386,7 @@ func TestCrossCheckSelectionReachesParameters(t *testing.T) {
 		t.Errorf("missing diagnostic %q; got %v", want, messages(got))
 	}
 
-	unselected := Parse("navigation *{static early}\nvel_max\n")
+	unselected := Parse("navigation true {static early}\nvel_max\n")
 
 	want = `"vel_max" must be selected because its parent "navigation" is selected`
 	if got := CrossCheck(unselected, Parse(modelSrc)); !hasMessage(got, want) {
@@ -394,7 +394,7 @@ func TestCrossCheckSelectionReachesParameters(t *testing.T) {
 	}
 
 	// Selected, so nothing to report.
-	selected := Parse("navigation *{static early}\nvel_max *\n")
+	selected := Parse("navigation true {static early}\nvel_max true\n")
 
 	for _, d := range CrossCheck(selected, Parse(modelSrc)) {
 		if d.Severity == SeverityError && strings.Contains(d.Message, "vel_max") {
@@ -403,10 +403,10 @@ func TestCrossCheckSelectionReachesParameters(t *testing.T) {
 	}
 }
 
-// TestCrossCheckParameterFreeWhenNodeUnselected: the rule only bites when the
-// enclosing node is actually selected.
-func TestCrossCheckParameterFreeWhenNodeUnselected(t *testing.T) {
-	cfg := Parse("navigation {static early}\nvel_max\n")
+// TestCrossCheckParameterFreeWhenFlagUnselected: the rule only bites when the
+// enclosing flag is actually selected.
+func TestCrossCheckParameterFreeWhenFlagUnselected(t *testing.T) {
+	cfg := Parse("navigation false {static early}\nvel_max\n")
 
 	for _, d := range CrossCheck(cfg, Parse(modelSrc)) {
 		if d.Severity == SeverityError && strings.Contains(d.Message, "vel_max") {
@@ -416,7 +416,7 @@ func TestCrossCheckParameterFreeWhenNodeUnselected(t *testing.T) {
 }
 
 func TestCrossCheckConfiguredValueMustBeWellTyped(t *testing.T) {
-	cfg := Parse("vel_max *(quick)\n")
+	cfg := Parse("vel_max true (quick)\n")
 
 	want := `"quick" is not a double`
 	if got := CrossCheck(cfg, Parse(modelSrc)); !hasMessage(got, want) {
@@ -427,12 +427,12 @@ func TestCrossCheckConfiguredValueMustBeWellTyped(t *testing.T) {
 func TestCrossCheckUnsatisfiedRequirement(t *testing.T) {
 	model := Parse(modelSrc)
 	cfg := Parse("" +
-		"    navigation *{static early}\n" +
-		"    vel_max *\n" +
-		"    to_loading *{dynamic late}\n" +
-		"    square {dynamic late}\n" +
-		"    attach {dynamic late}\n" +
-		"    lift {dynamic late}\n")
+		"    navigation true {static early}\n" +
+		"    vel_max true\n" +
+		"    to_loading true {dynamic late}\n" +
+		"    square false {dynamic late}\n" +
+		"    attach false {dynamic late}\n" +
+		"    lift false {dynamic late}\n")
 
 	want := `feature "to_loading" is selected, so "square" must be selected too`
 	if got := CrossCheck(cfg, model); !hasMessage(got, want) {
@@ -441,11 +441,11 @@ func TestCrossCheckUnsatisfiedRequirement(t *testing.T) {
 }
 
 func TestCrossCheckDisjunctiveRequirement(t *testing.T) {
-	model := Parse("M:\n    a : node {static early}\n        [b || c]\n" +
-		"    b : node {static early}\n    c : node {static early}\n")
+	model := Parse("M:\n    a : flag {static early}\n        [b || c]\n" +
+		"    b : flag {static early}\n    c : flag {static early}\n")
 
-	unsatisfied := Parse("a *{static early}\n" +
-		"    b {static early}\n    c {static early}\n")
+	unsatisfied := Parse("a true {static early}\n" +
+		"    b false {static early}\n    c false {static early}\n")
 
 	want := `feature "a" is selected and requires one of "b", "c", none of which is selected`
 	if got := CrossCheck(unsatisfied, model); !hasMessage(got, want) {
@@ -453,8 +453,8 @@ func TestCrossCheckDisjunctiveRequirement(t *testing.T) {
 	}
 
 	// One operand is enough to satisfy a disjunction.
-	satisfied := Parse("a *{static early}\n" +
-		"    b *{static early}\n    c {static early}\n")
+	satisfied := Parse("a true {static early}\n" +
+		"    b true {static early}\n    c false {static early}\n")
 
 	for _, d := range CrossCheck(satisfied, model) {
 		if d.Severity == SeverityError {
@@ -464,8 +464,8 @@ func TestCrossCheckDisjunctiveRequirement(t *testing.T) {
 }
 
 func TestCrossCheckExclusionViolated(t *testing.T) {
-	model := Parse("M:\n    a : node {static early}\n        ![b]\n    b : node {static early}\n")
-	cfg := Parse("a *{static early}\nb *{static early}\n")
+	model := Parse("M:\n    a : flag {static early}\n        ![b]\n    b : flag {static early}\n")
+	cfg := Parse("a true {static early}\nb true {static early}\n")
 
 	want := `features "a" and "b" exclude each other and cannot both be selected`
 	if got := CrossCheck(cfg, model); !hasMessage(got, want) {
@@ -482,16 +482,16 @@ func TestCrossCheckAcceptsTheRealPair(t *testing.T) {
 }
 
 func TestFormatPreservesConstraints(t *testing.T) {
-	src := "M:\n    a : node {static early}\n        [b&&c]\n    ![d]\n" +
-		"    b : node {static early}\n    c : node {static early}\n    d : node {static early}\n"
+	src := "M:\n    a : flag {static early}\n        [b&&c]\n    ![d]\n" +
+		"    b : flag {static early}\n    c : flag {static early}\n    d : flag {static early}\n"
 
 	got, ok := Format(Parse(src))
 	if !ok {
 		t.Fatalf("Format refused: %v", messages(Parse(src).Diagnostics))
 	}
 
-	want := "M:\n    a : node {static early}\n        [b && c]\n        ![d]\n" +
-		"    b : node {static early}\n    c : node {static early}\n    d : node {static early}\n"
+	want := "M:\n    a : flag {static early}\n        [b && c]\n        ![d]\n" +
+		"    b : flag {static early}\n    c : flag {static early}\n    d : flag {static early}\n"
 
 	if got != want {
 		t.Errorf("Format() =\n%q\nwant\n%q", got, want)
@@ -499,14 +499,14 @@ func TestFormatPreservesConstraints(t *testing.T) {
 }
 
 func TestFormatPreservesTypesAndValues(t *testing.T) {
-	src := "M:\n    a : node{static early}\n        n : double(1.5)\n"
+	src := "M:\n    a : flag{static early}\n        n : double(1.5)\n"
 
 	got, ok := Format(Parse(src))
 	if !ok {
 		t.Fatalf("Format refused: %v", messages(Parse(src).Diagnostics))
 	}
 
-	want := "M:\n    a : node {static early}\n        n : double (1.5)\n"
+	want := "M:\n    a : flag {static early}\n        n : double (1.5)\n"
 	if got != want {
 		t.Errorf("Format() =\n%q\nwant\n%q", got, want)
 	}
@@ -553,8 +553,8 @@ func TestFormatRefusesBrokenDocuments(t *testing.T) {
 		name string
 		src  string
 	}{
-		{"no header", "a : node {static early}\n"},
-		{"node without bindings", "M:\n    a : node\n"},
+		{"no header", "a : flag {static early}\n"},
+		{"flag without bindings", "M:\n    a : flag\n"},
 		{"unknown type", "M:\n    a : widget\n"},
 		{"empty", ""},
 	} {
@@ -576,18 +576,18 @@ func TestAnalyzeRejectsGroupedParameter(t *testing.T) {
 	}{
 		{
 			name: "xor on a number",
-			src:  "M:\n    nav : node {static early}\n        xor vel_max : double (1.5)\n",
-			want: `a double parameter cannot carry "xor": only a node groups children`,
+			src:  "M:\n    nav : flag {static early}\n        xor vel_max : double (1.5)\n",
+			want: `a double parameter cannot carry "xor": only a flag groups children`,
 		},
 		{
 			name: "or on a string",
-			src:  "M:\n    nav : node {static early}\n        or mode : string (fast)\n",
-			want: `a string parameter cannot carry "or": only a node groups children`,
+			src:  "M:\n    nav : flag {static early}\n        or mode : string (fast)\n",
+			want: `a string parameter cannot carry "or": only a flag groups children`,
 		},
 		{
 			name: "xor on a bool",
-			src:  "M:\n    nav : node {static early}\n        xor flag : bool (true)\n",
-			want: `a bool parameter cannot carry "xor": only a node groups children`,
+			src:  "M:\n    nav : flag {static early}\n        xor enabled : bool (true)\n",
+			want: `a bool parameter cannot carry "xor": only a flag groups children`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -611,12 +611,12 @@ func TestAnalyzeRejectsGroupedParameter(t *testing.T) {
 // TestCrossCheckOrAllowsSeveralSelections pins the contrast with xor: an or
 // group places no upper bound on how many children may be selected.
 func TestCrossCheckOrAllowsSeveralSelections(t *testing.T) {
-	model := Parse("M:\n    or sensors : node {static early}\n" +
-		"        lidar : node {dynamic late}\n        sonar : node {dynamic late}\n" +
-		"        radar : node {dynamic late}\n")
+	model := Parse("M:\n    or sensors : flag {static early}\n" +
+		"        lidar : flag {dynamic late}\n        sonar : flag {dynamic late}\n" +
+		"        radar : flag {dynamic late}\n")
 
-	cfg := Parse("sensors *{static early}\nlidar *{dynamic late}\n" +
-		"sonar *{dynamic late}\nradar {dynamic late}\n")
+	cfg := Parse("sensors true {static early}\nlidar true {dynamic late}\n" +
+		"sonar true {dynamic late}\nradar false {dynamic late}\n")
 
 	for _, d := range CrossCheck(cfg, model) {
 		if d.Severity == SeverityError {
@@ -627,10 +627,10 @@ func TestCrossCheckOrAllowsSeveralSelections(t *testing.T) {
 
 // TestCrossCheckXorAllowsOnlyOne is the mirror of the above.
 func TestCrossCheckXorAllowsOnlyOne(t *testing.T) {
-	model := Parse("M:\n    xor footprint : node {static early}\n" +
-		"        circular : node {dynamic late}\n        square : node {dynamic late}\n")
+	model := Parse("M:\n    xor footprint : flag {static early}\n" +
+		"        circular : flag {dynamic late}\n        square : flag {dynamic late}\n")
 
-	one := Parse("footprint *{static early}\ncircular *{dynamic late}\nsquare {dynamic late}\n")
+	one := Parse("footprint true {static early}\ncircular true {dynamic late}\nsquare false {dynamic late}\n")
 
 	for _, d := range CrossCheck(one, model) {
 		if d.Severity == SeverityError {
@@ -638,7 +638,7 @@ func TestCrossCheckXorAllowsOnlyOne(t *testing.T) {
 		}
 	}
 
-	two := Parse("footprint *{static early}\ncircular *{dynamic late}\nsquare *{dynamic late}\n")
+	two := Parse("footprint true {static early}\ncircular true {dynamic late}\nsquare true {dynamic late}\n")
 
 	want := `"footprint" is an xor group, so only one of its children may be selected; ` +
 		`"circular", "square" are all selected`
@@ -649,7 +649,7 @@ func TestCrossCheckXorAllowsOnlyOne(t *testing.T) {
 }
 
 func TestParseAllValidatorForms(t *testing.T) {
-	src := "M:\n    n : node {dynamic late}\n" +
+	src := "M:\n    n : flag {dynamic late}\n" +
 		"        a : double (1.5) bounds<0.0, 3.0>\n" +
 		"        b : double (1.0) gt_eq<0.0>\n" +
 		"        c : double (-0.01) lt_eq<0.0>\n" +
@@ -692,7 +692,7 @@ func TestParseAllValidatorForms(t *testing.T) {
 }
 
 func TestParseArrayValue(t *testing.T) {
-	f := Parse("M:\n    n : node {static early}\n        a : double_array (1.0, 2.5, 3.0)\n")
+	f := Parse("M:\n    n : flag {static early}\n        a : double_array (1.0, 2.5, 3.0)\n")
 
 	if errs := errorsOf(f.Diagnostics); len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
@@ -710,7 +710,7 @@ func TestParseArrayValue(t *testing.T) {
 // TestParseStringValueKeepsSpaces: elements are comma-separated, so the tokens
 // inside one element rejoin and a string needs no quoting.
 func TestParseStringValueKeepsSpaces(t *testing.T) {
-	f := Parse("M:\n    n : node {static early}\n        s : string (a b c)\n")
+	f := Parse("M:\n    n : flag {static early}\n        s : string (a b c)\n")
 
 	if errs := errorsOf(f.Diagnostics); len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
@@ -723,7 +723,7 @@ func TestParseStringValueKeepsSpaces(t *testing.T) {
 }
 
 func TestAnalyzeTypeAndValidatorErrors(t *testing.T) {
-	const head = "M:\n    n : node {static early}\n        "
+	const head = "M:\n    n : flag {static early}\n        "
 
 	for _, tc := range []struct {
 		name string
@@ -786,9 +786,9 @@ func TestAnalyzeTypeAndValidatorErrors(t *testing.T) {
 			want: "the value 5.0 is not one of 0.0, 3.0",
 		},
 		{
-			name: "validator on a node",
-			src:  "M:\n    n : node {static early} bounds<0, 1>\n",
-			want: "a node cannot carry a validator; only a parameter constrains its own value",
+			name: "validator on a flag",
+			src:  "M:\n    n : flag {static early} bounds<0, 1>\n",
+			want: "a flag cannot carry a validator; only a parameter constrains its own value",
 		},
 		{
 			name: "a retired bracket form",
@@ -823,7 +823,7 @@ func TestAnalyzeTypeAndValidatorErrors(t *testing.T) {
 }
 
 func TestFormatPreservesValidators(t *testing.T) {
-	src := "M:\n    n : node {static early}\n" +
+	src := "M:\n    n : flag {static early}\n" +
 		"        a : double (1.5) bounds<0.0, 3.0>\n" +
 		"        b : double_array (1.0,2.0) fixed_size<2>\n" +
 		"        c : string (x) one_of<x, y>\n"
@@ -833,7 +833,7 @@ func TestFormatPreservesValidators(t *testing.T) {
 		t.Fatalf("Format refused: %v", messages(Parse(src).Diagnostics))
 	}
 
-	want := "M:\n    n : node {static early}\n" +
+	want := "M:\n    n : flag {static early}\n" +
 		"        a : double (1.5) bounds<0.0, 3.0>\n" +
 		"        b : double_array (1.0, 2.0) fixed_size<2>\n" +
 		"        c : string (x) one_of<x, y>\n"

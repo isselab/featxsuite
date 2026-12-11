@@ -227,7 +227,7 @@ func (f *File) parseEntry(ln, indent int, toks []token) *Feature {
 //	NAME [marker] ["{" mode time "}"] ["(" literal ")"]
 //
 // as in `navigation *{static early}` or, for a typed parameter that is bound
-// with its node and so has no binding of its own, `vel_max *`. A configuration
+// with its flag and so has no binding of its own, `vel_max on`. A configuration
 // restates neither the type nor the grouping, both of which belong to the
 // model; whether an entry ought to carry a binding depends on the type the
 // model gave it, so CrossCheck decides that rather than the parser.
@@ -254,17 +254,33 @@ func (f *File) parseConfigEntry(ln, indent int, toks []token) *Feature {
 	ft.NameRange = rangeOf(ln, toks[i])
 	i++
 
-	if i < len(toks) && (toks[i].text == "?" || toks[i].text == "*") {
-		ft.HasMarker = true
-		ft.Optional = toks[i].text == "?"
-		ft.Selected = toks[i].text == "*"
-		ft.MarkerRange = rangeOf(ln, toks[i])
-		i++
+	if i < len(toks) {
+		switch text := toks[i].text; {
+		case text == "*":
+			// The switch used to be a marker. Taking it as `true` rather than
+			// stopping means the rest of the line is still checked, so a file
+			// written against the older spelling reports the spelling alone.
+			f.diag(SeverityError, rangeOf(ln, toks[i]),
+				"%q no longer selects a feature; write %q or %q", "*", "true", "false")
+			ft.mark(true, "true", rangeOf(ln, toks[i]))
+			i++
+
+		case text == "?":
+			ft.mark(false, text, rangeOf(ln, toks[i]))
+			ft.Optional = true
+			i++
+
+		default:
+			if selected, ok := markerFrom(text); ok {
+				ft.mark(selected, text, rangeOf(ln, toks[i]))
+				i++
+			}
+		}
 	}
 
 	if i < len(toks) && toks[i].text == ":" {
 		f.diag(SeverityError, rangeOf(ln, toks[i]),
-			"a configuration entry declares no type; write %q", ft.Name+" *{static early}")
+			"a configuration entry declares no type; write %q", ft.Name+" true {static early}")
 		return ft
 	}
 
@@ -393,15 +409,17 @@ func (f *File) parseModelEntry(ln, indent int, toks []token) *Feature {
 		case "<", "<<":
 			i = f.retiredValidator(ln, ft, toks, i)
 
-		case "?", "*":
+		case "?", "*", "true", "false":
+			// A switch is accepted here and reported by Analyze, which knows
+			// the document kind: the model is where `?` belongs and a
+			// configuration is where `true` and `false` do.
 			if ft.HasMarker {
 				f.diag(SeverityError, rangeOf(ln, toks[i]),
 					"feature %q already carries a marker", ft.Name)
 			}
-			ft.HasMarker = true
+			ft.mark(toks[i].text == "*" || toks[i].text == "true", toks[i].text,
+				rangeOf(ln, toks[i]))
 			ft.Optional = toks[i].text == "?"
-			ft.Selected = toks[i].text == "*"
-			ft.MarkerRange = rangeOf(ln, toks[i])
 			i++
 
 		default:
@@ -420,9 +438,9 @@ func (f *File) parseModelEntry(ln, indent int, toks []token) *Feature {
 		}
 	}
 
-	if ft.Type == TypeNode && !ft.HasBindings {
+	if ft.Type == TypeFlag && !ft.HasBindings {
 		f.diag(SeverityError, ft.TypeRange,
-			"node %q must declare its bindings, as in %q", ft.Name, "{static early}")
+			"flag %q must declare its bindings, as in %q", ft.Name, "{static early}")
 	}
 
 	return ft
@@ -997,8 +1015,31 @@ func isName(s string) bool {
 		"&", "|", "&&", "||", "<", ">", "<<", ">>", ",", "#":
 		return false
 	}
-	return !isMode(s) && !isTime(s) && !isTypeName(s)
+	return !isMode(s) && !isTime(s) && !isTypeName(s) && !isMarkerWord(s)
 }
+
+// mark records the marker an entry carries, as written.
+func (ft *Feature) mark(selected bool, text string, r Range) {
+	ft.HasMarker = true
+	ft.Selected = selected
+	ft.MarkerText = text
+	ft.MarkerRange = r
+}
+
+// markerFrom reads the words a configuration switches a feature with, and
+// reports whether the word is one of them. They are the boolean literals,
+// which collide with nothing: a value is written in parentheses.
+func markerFrom(s string) (selected, ok bool) {
+	switch s {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	}
+	return false, false
+}
+
+func isMarkerWord(s string) bool { _, ok := markerFrom(s); return ok }
 
 func isMode(s string) bool     { _, ok := modeFrom(s); return ok }
 func isTime(s string) bool     { _, ok := timeFrom(s); return ok }

@@ -7,14 +7,16 @@ setup(
     version='0.0.1',
     packages=find_packages(exclude=['test']),
     package_data={
-        package_name: ['model/*.json'],  # <-- This line ensures model and config files get installed
+        # The model the verbs read, and the mapping that says which node each
+        # feature belongs to. Both are data the installed package needs.
+        package_name: ['model/*.json', 'config/*.yaml'],
     },
     data_files=[
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
     ],
-    install_requires=['setuptools', 'ros2cli'],
+    install_requires=['setuptools', 'ros2cli', 'py_pluginlib'],
     extras_require={
     'test': ['pytest'],},
     zip_safe=True,
