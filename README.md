@@ -60,9 +60,11 @@ sudo apt install \
   ros-iron-generate-parameter-library
 ```
 
-- **ros2cli** / **ros2param** / **ros2node** — the `ros2` command, and the
-  `ros2 param` and `ros2 node` verbs that `featx load` and `featx unload`
-  drive: a host is told which features to have by a parameter.
+- **ros2cli** — the `ros2` command, which `ros2 featx` is a verb of. The
+  verbs themselves talk to a host through rclpy rather than through
+  `ros2 param`, since a parameter value has to carry its type, but they do
+  shell back out to `ros2 featx load` to bring a feature's requirements with
+  it.
 - **pluginlib** — loads a C++ feature's class at runtime, and is what
   `featxbinder` exports its base class through. `py_pluginlib` does the same
   for Python and is cloned by `featx.repos`.
@@ -186,8 +188,10 @@ ros2 param get /navigation bound
 
 `node list` shows the nodes the features belong to — `/navigation`,
 `/elevator`, `/py_plugin_executor` and the rest of what the mapping names.
-Each node's `bound` parameter is the list of features it currently has up,
-which starts out holding only what was compiled into it.
+Each node's `bound` parameter is the list of features its host has loaded,
+so it starts out empty. A `static early` feature is up without appearing
+there: it was compiled in and brought up by the executable rather than bound
+through the host, which is also why it cannot be unbound.
 
 ### 3. Bind a feature
 
@@ -241,16 +245,17 @@ that says neither word is incomplete — the linter reports it and reads it as
 `false`.
 
 The toolchain reads JSON, which is generated from the DSL. After editing, emit
-it:
+it, from the root of this repository:
 
 ```bash
-cd ~/ros2_ws/src/featx_suite/featx-lsp
-go run ./cmd/featx-lsp -lint ../featxcli/featxcli/model
-go run ./cmd/featx-lsp -emit -w ../featxcli/featxcli/model/configs.ftx
+featx-lsp -lint featxcli/featxcli/model
+featx-lsp -emit -w featxcli/featxcli/model/configs.ftx
 ```
 
 Lint first: `-emit` refuses a model it would reject anyway, and the error
-messages say what is wrong and where.
+messages say what is wrong and where. If the shell has never heard of
+`featx-lsp`, **Editing the model** below installs it — it is a Go program and
+`colcon build` does not touch it.
 
 Whether you then need to rebuild depends on what you changed:
 
@@ -267,17 +272,36 @@ which node it runs on, in `featxcli/featxcli/config/feature_node_mapping.yaml`
 ## Editing the model
 
 `features.ftx` and `configs.ftx` are the source of truth, and `featx-lsp`
-understands them. Build it once:
+understands them. It is a Go program, built outside colcon — `colcon build`
+knows nothing about it — so install it once:
+
+```bash
+go install github.com/isselab/featxsuite/featx-lsp/cmd/featx-lsp@latest
+```
+
+That puts `featx-lsp` in `$(go env GOPATH)/bin`, which has to be on your
+`PATH` for the rest of this file to work: every `featx-lsp` command here is
+written as though it is, and run from the root of this repository
+(`~/ros2_ws/src/featx_suite`). Add it in the same place you source the
+workspace:
+
+```bash
+export PATH="$PATH:$(go env GOPATH)/bin"
+```
+
+To build from the checkout instead — which is what you want if you are
+changing the tool — run it from `featx-lsp/`:
 
 ```bash
 cd ~/ros2_ws/src/featx_suite/featx-lsp
 go build -o featx-lsp ./cmd/featx-lsp
 ```
 
-Then check your edits from the terminal:
+and read `./featx-lsp` for `featx-lsp` in what follows. Either way, check your
+edits from the terminal:
 
 ```bash
-./featx-lsp -lint ../featxcli/featxcli/model
+featx-lsp -lint featxcli/featxcli/model
 ```
 
 For live diagnostics, hover and completion while you type, install the VS Code
@@ -288,7 +312,7 @@ accepts.
 If you add a typed parameter, deliver its schema to the package that uses it:
 
 ```bash
-./featx-lsp -sync -w -into ../../packages ../featxcli/featxcli/model/features.ftx
+featx-lsp -sync -w -into ../packages featxcli/featxcli/model/features.ftx
 ```
 
 Run it without `-w` first to see what it would do.
@@ -500,25 +524,30 @@ a deselected feature out of the binary, and the macro is the feature's name
 upper-cased:
 
 ```cpp
+#include "featxbinder/feature_host.hpp"
 #include "featxbinder/static_features.h"
 #include "rclcpp/rclcpp.hpp"
 
 #ifdef ELEVATOR
-    #include "../include/elevator/elevator.hpp"
+    #include "elevator/elevator.hpp"
 #else
     #pragma message("Static feature Elevator not selected")
 #endif
 
 int main(int argc, char **argv){
     rclcpp::init(argc, argv);
-    auto node = std::make_shared<rclcpp::Node>("elevator");
+    auto node = rclcpp::Node::make_shared("elevator");
 
     #ifdef ELEVATOR
         Elevator elevator;
         elevator.initialize(node, "elevator");
     #endif
 
-    rclcpp::spin(node);
+    featx::FeatureHost host(node);   // lift and drop, when they are asked for
+
+    rclcpp::executors::MultiThreadedExecutor executor;
+    executor.add_node(node);
+    executor.spin();
 
     #ifdef ELEVATOR
         elevator.shutdown();
@@ -535,15 +564,18 @@ and the class is compiled in; if not, the executable still builds and runs but
 brings nothing up, and the compiler says so. Either way the feature cannot be
 switched on without a rebuild, which is what `static early` means.
 
-The node is this executable's own, named after the feature, because a feature
-bound early is launched on its own rather than hosted. That is the one place
-where a feature owns the node it is given, and `initialize` takes it the same
-way regardless.
+The node is this executable's own, named after the feature, and the compiled-in
+feature is handed it directly rather than through a loader. The same node then
+hosts the rest of the features the mapping gives it — hence the
+`featx::FeatureHost` above, which is what makes `lift` and `drop` bindable —
+so an early feature is not a thing apart: it shares its node with the features
+bound later, and `initialize` takes that node the same way for all of them.
+**The node that hosts them** below says what the host does.
 
 In `CMakeLists.txt`, the executable is named after the feature:
 
 ```cmake
-find_package(featxbinder REQUIRED)       # for static_features.h
+find_package(featxbinder REQUIRED)       # static_features.h, and the host
 
 add_executable(elevator src/elevator.cpp)
 ament_target_dependencies(elevator rclcpp featxbinder)
@@ -744,11 +776,11 @@ def main(args=None):
         node.destroy_node()
 ```
 
-A node that also has a `static early` feature compiled into it does both: the
-`#ifdef` brings that one up, as **A feature bound `static early`** showed, and
-the host brings up everything else the mapping gives the node. Which features
-those are is not the host's business — it binds whatever it is named, and the
-mapping decides who gets asked.
+A node that also has a `static early` feature compiled into it does both, as
+**A feature bound `static early`** showed: the `#ifdef` brings that one up by
+hand, and the host brings up everything else the mapping gives the node.
+Which features those are is not the host's business — it binds whatever it is
+named, and the mapping decides who gets asked.
 
 ### Giving a feature parameters
 
@@ -764,8 +796,7 @@ lift : flag {dynamic late}
 Deliver the schema to the package, then wire it up:
 
 ```bash
-cd src/featx_suite/featx-lsp
-./featx-lsp -sync -w -into ../../packages ../featxcli/featxcli/model/features.ftx
+featx-lsp -sync -w -into ../packages featxcli/featxcli/model/features.ftx
 ```
 
 `-sync` prints the two or three lines to add to that package's `CMakeLists.txt`
@@ -1024,7 +1055,8 @@ package and language are discovered rather than declared. `ros2 featx
 load`/`unload` consult both, look the feature's node up in the mapping and
 name the feature to that node, which means both languages take one code path.
 
-A host takes that one instruction, and answers with what it actually has up:
+A host takes that one instruction, and answers with what it has actually
+loaded:
 
 ```
 ros2 param get /navigation bound                        # what is bound
