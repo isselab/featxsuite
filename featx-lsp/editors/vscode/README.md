@@ -9,6 +9,9 @@ which must be built first.
 
 ## Install
 
+The three steps run one after another, starting at the root of the repository
+and each one carrying on from where the last left you.
+
 **1. Build the server and put it on your `PATH`:**
 
 ```bash
@@ -17,22 +20,28 @@ go build -o featx-lsp ./cmd/featx-lsp
 sudo install featx-lsp /usr/local/bin/
 ```
 
-If you would rather not install it system-wide, leave the binary where it is
-and set `featx.server.path` to its absolute path in VS Code settings.
+`go install github.com/isselab/featxsuite/featx-lsp/cmd/featx-lsp@latest` does
+the same thing without the checkout, as long as `$(go env GOPATH)/bin` is on
+your `PATH`. If you would rather not install it at all, leave the binary where
+it is and set `featx.server.path` to its absolute path in VS Code settings.
 
-**2. Install the extension's one dependency:**
+**2. Install the extension's one dependency**, from `featx-lsp/`, where step 1
+left you:
 
 ```bash
-cd featx-lsp/editors/vscode
+cd editors/vscode
 npm install
 ```
 
-**3. Package and install it:**
+**3. Package and install it**, in that same `editors/vscode` directory:
 
 ```bash
 npx @vscode/vsce package --allow-missing-repository
-code --install-extension featx-0.1.0.vsix --force
+code --install-extension featx-0.7.1.vsix --force
 ```
+
+The filename carries the version from `package.json`, so it changes when the
+extension is bumped — `vsce package` prints the name it wrote.
 
 Then reload VS Code: Command Palette (`Ctrl+Shift+P`) → **Developer: Reload
 Window**.

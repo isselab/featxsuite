@@ -305,9 +305,12 @@ featx-lsp -lint featxcli/featxcli/model
 ```
 
 For live diagnostics, hover and completion while you type, install the VS Code
-extension — `featx-lsp/editors/vscode/README.md` has the steps. The same checks
-run either way, so a model that lints clean in the terminal is one the editor
-accepts.
+extension: `npm install` in `featx-lsp/editors/vscode`, then `npx @vscode/vsce
+package` and `code --install-extension featx-<version>.vsix`.
+[featx-lsp/editors/vscode/README.md](featx-lsp/editors/vscode/README.md) has
+the steps in full, including how to point the extension at a server that is
+not on your `PATH`. The same checks run either way, so a model that lints
+clean in the terminal is one the editor accepts.
 
 If you add a typed parameter, deliver its schema to the package that uses it:
 
