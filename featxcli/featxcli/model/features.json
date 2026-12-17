@@ -6,7 +6,6 @@
             "name": "navigation",
             "type": "flag",
             "isOptional": true,
-            "grouping": "xor",
             "includes": "",
             "excludes": "",
             "bindingTimeAllowed": "Early",
@@ -21,20 +20,31 @@
                     "excludes": ""
                 },
                 {
-                    "name": "vel_min",
-                    "type": "double",
+                    "name": "navigation_velocity",
+                    "type": "flag",
                     "isOptional": false,
-                    "default": "0.5",
                     "includes": "",
-                    "excludes": ""
-                },
-                {
-                    "name": "vel_max",
-                    "type": "double",
-                    "isOptional": false,
-                    "default": "1.6",
-                    "includes": "",
-                    "excludes": ""
+                    "excludes": "",
+                    "bindingTimeAllowed": "Late",
+                    "bindingModeAllowed": "Static",
+                    "sub": [
+                        {
+                            "name": "vel_min",
+                            "type": "double",
+                            "isOptional": false,
+                            "default": "0.5",
+                            "includes": "",
+                            "excludes": ""
+                        },
+                        {
+                            "name": "vel_max",
+                            "type": "double",
+                            "isOptional": false,
+                            "default": "1.6",
+                            "includes": "",
+                            "excludes": ""
+                        }
+                    ]
                 },
                 {
                     "name": "to_loading",
@@ -153,18 +163,6 @@
             ]
         },
         {
-            "name": "init_checks",
-            "type": "flag",
-            "isOptional": false,
-            "includes": [
-                "boot",
-                "pose"
-            ],
-            "excludes": "",
-            "bindingTimeAllowed": "Late",
-            "bindingModeAllowed": "Static"
-        },
-        {
             "name": "localization",
             "type": "flag",
             "isOptional": false,
@@ -185,13 +183,36 @@
             ]
         },
         {
-            "name": "boot",
+            "name": "startup",
             "type": "flag",
             "isOptional": false,
             "includes": "",
             "excludes": "",
             "bindingTimeAllowed": "Late",
-            "bindingModeAllowed": "Static"
+            "bindingModeAllowed": "Static",
+            "sub": [
+                {
+                    "name": "init_checks",
+                    "type": "flag",
+                    "isOptional": false,
+                    "includes": [
+                        "boot",
+                        "pose"
+                    ],
+                    "excludes": "",
+                    "bindingTimeAllowed": "Late",
+                    "bindingModeAllowed": "Static"
+                },
+                {
+                    "name": "boot",
+                    "type": "flag",
+                    "isOptional": false,
+                    "includes": "",
+                    "excludes": "",
+                    "bindingTimeAllowed": "Late",
+                    "bindingModeAllowed": "Static"
+                }
+            ]
         }
     ]
 }

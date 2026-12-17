@@ -63,8 +63,8 @@ sudo apt install \
 - **ros2cli** — the `ros2` command, which `ros2 featx` is a verb of. The
   verbs themselves talk to a host through rclpy rather than through
   `ros2 param`, since a parameter value has to carry its type, but they do
-  shell back out to `ros2 featx load` to bring a feature's requirements with
-  it.
+  shell back out to `ros2 featx load` to bring a feature's parents and
+  requirements up with it.
 - **pluginlib** — loads a C++ feature's class at runtime, and is what
   `featxbinder` exports its base class through. `py_pluginlib` does the same
   for Python and is cloned by `featx.repos`.
@@ -187,7 +187,7 @@ ros2 param get /navigation bound
 ```
 
 `node list` shows the nodes the features belong to — `/navigation`,
-`/elevator`, `/py_plugin_executor` and the rest of what the mapping names.
+`/elevator`, `/startup` and the rest of what the mapping names.
 Each node's `bound` parameter is the list of features its host has loaded,
 so it starts out empty. A `static early` feature is up without appearing
 there: it was compiled in and brought up by the executable rather than bound
@@ -197,26 +197,34 @@ through the host, which is also why it cannot be unbound.
 
 ```bash
 ros2 featx load -f boot
-ros2 featx load -f to_loading
+ros2 featx load -f lift
 ```
 
 Each call validates the model, finds which package implements the feature,
 looks up the node the feature belongs to, names it to that node, and records
 the selection. Both commands look the same to you; `boot` is Python and
-`to_loading` is C++.
+`lift` is C++.
 
-`ros2 param get /py_plugin_executor bound` will now show `boot`, and
-`ros2 param get /navigation bound` will show `to_loading` — each feature on
-the node the mapping gives it.
+`ros2 param get /startup bound` will now show `startup` and `boot`, and
+`ros2 param get /elevator bound` will show `lift` — each feature on the node
+the mapping gives it.
+
+`startup` is there because **a feature comes up inside the feature it is
+declared beneath**: `boot` sits under `startup`, so loading `boot` brings
+`startup` up first and says so as it goes. The model forbids a selected
+feature beneath a deselected one, so there is only one order that leaves the
+configuration valid, and the command takes it for you. A parent that cannot
+be brought up at runtime — one bound `static early`, which is compiled in
+rather than loaded — stops the load instead, and nothing is bound.
 
 ### 4. Unbind one
 
 ```bash
-ros2 featx unload -f to_loading
+ros2 featx unload -f lift
 ```
 
-`to_loading` is bound **dynamically**, so this works. Try a static feature and
-it will refuse:
+`lift` is bound **dynamically**, so this works. Try a static feature and it
+will refuse:
 
 ```bash
 ros2 featx unload -f boot
@@ -445,10 +453,17 @@ nodes:
     - lift
     - drop
 
-  py_plugin_executor:
-    - init_checks
-    - boot
+  startup:
+    language: rclpy
+    features:
+      - startup
+      - init_checks
+      - boot
 ```
+
+A node lists its features, or — when they are not written in `rclcpp`, the
+default — names its `language` and lists them under `features`. Only `rclcpp`
+and `rclpy` are accepted.
 
 Where a feature's class comes from is discovered — it is in the resource
 index, as **The name is the contract** above describes. Which node it runs on
@@ -467,7 +482,8 @@ featx-lsp -lint -mapping featxcli/featxcli/config/feature_node_mapping.yaml \
 
 which also reports the other direction: a mapped name the model does not
 declare, a parameter listed as though it were a flag, a feature given two
-nodes, and a `static early` feature put on a node other than its own.
+nodes, a `static early` feature put on a node other than its own, and one put
+on an `rclpy` node, where there is nothing to compile it into.
 
 Parameters are not listed. A parameter is declared beneath its flag, so it
 belongs to whatever node that flag does.
@@ -481,7 +497,10 @@ Two things follow from features belonging to a node:
 - **A node hosts one language.** A C++ host loads C++ plugins and a Python
   host Python ones, so a feature must be mapped to a node written in the same
   language. Map it to the other and the node refuses it, saying no plugin is
-  registered for the feature.
+  registered for the feature. The `language` key is what says which, and it is
+  written down for the same reason the node is: before a feature is
+  implemented there is nothing to discover it from, and `ros2 featx scaffold`
+  has to know which kind of package to write.
 
 The feature a node is named after is the first one it brings up: compiled into
 it behind its `#ifdef` when it is bound `static early`, loaded like any other
@@ -659,7 +678,7 @@ argument is the package that owns the base class, which is what names the ament
 index entry `featx load` reads, and it installs `plugins.xml` for you. Without
 it the library is built and installed and the feature is still undiscoverable.
 
-**In Python**, the same class, in `py_plugin_executor/boot.py`:
+**In Python**, the same class, in `startup/boot.py`:
 
 ```python
 from featxbinder_py import FeatureBase
@@ -678,8 +697,8 @@ class Boot(FeatureBase):
 `plugins.xml` of the same shape, with dotted names:
 
 ```xml
-<library path="py_plugin_executor.boot">
-  <class name="py_plugin_executor/Boot" type="py_plugin_executor.boot.Boot"
+<library path="startup.boot">
+  <class name="startup/Boot" type="startup.boot.Boot"
          base_class_type="featxbinder_py.feature_base.FeatureBase"/>
 </library>
 ```
@@ -700,7 +719,7 @@ the base class:
 ```python
 entry_points={
     'featxbinder_py.feature_base.FeatureBase': [
-        'py_plugin_executor/Boot = py_plugin_executor.boot:Boot',
+        'startup/Boot = startup.boot:Boot',
     ],
 },
 ```
@@ -710,12 +729,12 @@ Either way it is the base class that says where the registration is found:
 `featxbinder_py__py_pluginlib__plugin` for a Python one. `featx load` reads
 both, which is how one command binds a feature in either language.
 
-**Any package may provide Python features.** `py_plugin_executor` is not
-special to the tooling — nothing in it names that package, and the
-registrations are read across every package that makes one, so a feature
-belongs in the package that suits the model rather than being collected in one
-place. It is only where the warehouse happens to keep its Python features, and
-the mapping happens to run them on a node of the same name.
+**Any package may provide Python features.** `startup` is not special to the
+tooling — nothing in it names that package, and the registrations are read
+across every package that makes one, so a feature belongs in the package that
+suits the model rather than being collected in one place. It is the package of
+the node the mapping gives the warehouse's Python features to, named after the
+`startup` feature as every other node is named after its own.
 
 Note that a Python feature cannot be bound `static early`. That binding is
 compiled in, and there is nothing to compile; see **Feature binding in both
@@ -766,7 +785,7 @@ from featxbinder_py import FeatureHost
 def main(args=None):
     rclpy.init(args=args)
 
-    node = Node('py_plugin_executor')
+    node = Node('startup')
     host = FeatureHost(node)
 
     executor = MultiThreadedExecutor()
@@ -821,6 +840,65 @@ parameter, applies the default and enforces the validator, so setting
 `lift.max_height` to `9.9` on the running host is rejected because the model
 said `bounds<0.0, 4.0>`.
 
+### Writing the packages from the model — `ros2 featx scaffold`
+
+Everything the last few sections describe is derivable. The model says what
+features there are and how each may be bound, the mapping says which node
+hosts each one and in which language, and the shape of a package of that kind
+is fixed. So one command writes them:
+
+```bash
+ros2 featx scaffold
+```
+
+It writes one package per node in the mapping, named after it, into
+`src/packages` beside this repository, and prints what it wrote:
+
+```
+[INFO] [scaffold]: Writing feature packages into /home/you/ros2_ws/src/packages
+[INFO] [scaffold]: elevator (rclcpp): wrote 7 file(s)
+[INFO] [scaffold]:     elevator/CMakeLists.txt
+[INFO] [scaffold]:     elevator/include/elevator/elevator.hpp
+[INFO] [scaffold]:     elevator/package.xml
+[INFO] [scaffold]:     elevator/plugins.xml
+[INFO] [scaffold]:     elevator/src/drop.cpp
+[INFO] [scaffold]:     elevator/src/elevator.cpp
+[INFO] [scaffold]:     elevator/src/lift.cpp
+```
+
+What it derives, and from where:
+
+| What | From |
+| --- | --- |
+| Which packages exist, and their names | the nodes in the mapping |
+| C++ or Python | the node's `language` |
+| Which feature is compiled in behind an `#ifdef` | a `static early` feature on the node of its own name |
+| Whether the node is a composition or a pure host | whether anything is compiled into it |
+| Which features are plugins, and their class names | every other mapped feature, in `PascalCase` |
+| Which plugins get a `generate_parameter_library` call | the flags the model gives parameters to |
+
+Where a feature declares parameters it also runs `featx-lsp -sync` afterwards,
+since the build it just wrote reads `config/<feature>_params.yaml` and would
+not compile until those arrive.
+
+**It never overwrites.** A file that is already there is kept and counted as
+kept, so running it again after adding a feature to the model writes that
+feature's class beside the work already done — which is the normal way to use
+it. `--force` rewrites a file that has drifted from the generated shape, and
+`--dry-run` reports without writing.
+
+What it does not write is behaviour. Every feature comes out as a class that
+takes the node, logs its name and shuts down cleanly; that is the starting
+point, and what the feature actually does is the part left to write. Two more
+limits worth knowing: a feature the mapping names but the model does not
+declare is skipped and reported, and a feature with parameters on an `rclpy`
+node comes out without them, since the parameter library is wired up for C++
+only.
+
+Options: `--into` for another directory, `--maintainer` and `--email` for what
+each `package.xml` says (taken from the destination's git configuration
+otherwise), and `--license` for what each declares, Apache-2.0 by default.
+
 ### Checklist for a new feature
 
 1. Declare it in `features.ftx` with a type and, for a flag, its bindings. A
@@ -836,6 +914,10 @@ said `bounds<0.0, 4.0>`.
    `py_pluginlib` registration for Python.
 7. List it in `featxcli/featxcli/config/feature_node_mapping.yaml`, under the
    node it should run on. A flag with no node there is refused.
+
+   Steps 4 to 6 are what `ros2 featx scaffold` does, so the shorter route is
+   to do step 7 first and then run it: it writes the class, names it, registers
+   it and wires up its parameters, leaving you the behaviour to fill in.
 8. `colcon build && source install/setup.bash`.
 9. Confirm nothing is missing:
 
@@ -856,6 +938,23 @@ said `bounds<0.0, 4.0>`.
 
 **`featx load` says no plugin is registered, for every feature.** The shell has
 no workspace on it. `source install/setup.bash`.
+
+**`featx load` refuses every command, saying a parent is deselected but a
+child is selected.** The configuration says a feature is on while the feature
+it is declared beneath is off, which the model forbids. `featx load` brings a
+parent up before binding its child, so it does not leave things this way; a
+configuration edited by hand can, and the rules are checked before every
+command, so everything stops until it is resolved. Select the parent or
+deselect the child in `configs.ftx`, re-emit, and run `ros2 featx start_config`
+again.
+
+**`bound` is empty after a restart, though the configuration says features
+are selected.** `start_config` brings up what the build carries -- the
+`static early` features -- and the nodes to host the rest; it does not re-bind
+the plugins a previous run had loaded, while the selections they recorded stay
+in `configs.json`. Load them again: `featx load` asks the running system
+rather than the record, so a feature whose parents or requirements are only
+recorded still brings them up.
 
 **`featx load` says a feature belongs to no node.** It is missing from
 `featxcli/featxcli/config/feature_node_mapping.yaml`. Add it under the node
@@ -917,6 +1016,21 @@ Binding one feature does three things:
 That third step is why `ros2 featx load` is worth preferring over setting a
 host's `features` parameter yourself: the latter activates a feature without
 recording anything, leaving the model disagreeing with the system it describes.
+
+It is also what fixes the order. A feature is selected inside its parent, and
+its requirements are separate features that may live on other nodes, in the
+other language. So before resolving anything `featx load` brings up the
+feature a feature is declared beneath, and after recording it it loads what
+that feature requires — each by the same command, so a chain of parents comes
+up outermost first and a requirement brings up its own parents in turn. What
+it cannot bring up it reports: a parent bound `static early` is compiled in or
+absent, so the load stops rather than leaving a selected feature beneath a
+deselected one.
+
+Whether something is already up is asked of the running system and of the
+configuration both, and both have to say yes. The configuration alone would
+not do: a restart brings back only what is compiled in, and leaves the record
+still selecting the plugins nothing has bound.
 
 The binding clause then answers two questions, and they are independent:
 
@@ -1047,7 +1161,7 @@ from py_pluginlib import ClassLoader
 from featxbinder_py import FeatureBase
 
 loader = ClassLoader('featxbinder_py', FeatureBase)
-feature = loader.create_instance('py_plugin_executor/Boot')
+feature = loader.create_instance('startup/Boot')
 feature.initialize(node, 'boot')
 ```
 

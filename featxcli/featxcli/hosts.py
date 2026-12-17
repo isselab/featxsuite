@@ -192,6 +192,25 @@ def holding(feature_name):
     return None
 
 
+def up(feature_name, static_early=False):
+    """Whether a feature is running, however it was bound.
+
+    A plugin is named in the ``bound`` list of the host holding it. A feature
+    bound static early never appears there: it was compiled into an executable
+    and brought up with it rather than bound through a host, so what answers
+    for it is the node of its own name being up.
+
+    Which is why ``static_early`` has to be told, and only for a feature bound
+    that way. A node is named after a feature of the same name whatever its
+    binding, so that node is up as soon as the system starts -- it says the
+    host is there to bind into, not that anything has been bound.
+    """
+    if holding(feature_name) is not None:
+        return True
+
+    return static_early and f"/{feature_name}" in nodes()
+
+
 def bind(host, feature_name):
     """Ask a host for a feature. Returns (bound, message)."""
     asked = string_array(host, FEATURES)

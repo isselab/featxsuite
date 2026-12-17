@@ -11,10 +11,19 @@
 //	    - lift
 //	    - drop
 //
-// Only that shape is read. The file is a list of names under a list of names,
-// and a reader of its own is less than a YAML dependency would be: it reports
-// a line a person can go and look at, which is the only thing a general
-// parser would add here.
+//	  startup:
+//	    language: rclpy
+//	    features:
+//	      - startup
+//	      - init_checks
+//	      - boot
+//
+// A node is a list of features, or - when its features are not written in the
+// default language - a "language:" and a "features:" holding that same list.
+// Only those two shapes are read. The file is a list of names under a list of
+// names, and a reader of its own is less than a YAML dependency would be: it
+// reports a line a person can go and look at, which is the only thing a
+// general parser would add here.
 package mapping
 
 import (
@@ -26,6 +35,28 @@ import (
 
 // Root is the key the nodes sit under.
 const Root = "nodes"
+
+// The keys a node may carry instead of listing its features directly.
+const (
+	KeyLanguage = "language"
+	KeyFeatures = "features"
+)
+
+// The languages a node's features can be written in. They are named after the
+// client library the host uses, which is also how `featx load` reports a
+// binding, so one word means the same thing everywhere.
+const (
+	Cpp    = "rclcpp"
+	Python = "rclpy"
+)
+
+// Default is the language of a node that does not name one. C++ is the
+// default because featxbinder's host is the one a `static early` feature can
+// be compiled into; rclpy cannot host those at all.
+const Default = Cpp
+
+// Languages lists what may be written, for a message that has to name them.
+var Languages = []string{Cpp, Python}
 
 // Entry is one feature, under the node it was listed beneath.
 type Entry struct {
@@ -44,6 +75,22 @@ type Mapping struct {
 	// Nodes holds the node names in the order the file lists them, including
 	// a node that lists no features.
 	Nodes []string
+
+	// Langs is the language of every node in Nodes, the ones that named none
+	// included: a reader asking what to generate should never have to know
+	// what the default is.
+	Langs map[string]string
+}
+
+// LanguageOf reports the language a node's features are written in. A node the
+// mapping does not name reads as the default, since that is what a generator
+// would use were it added.
+func (m Mapping) LanguageOf(node string) string {
+	if lang, ok := m.Langs[node]; ok {
+		return lang
+	}
+
+	return Default
 }
 
 // NodeFor reports which node a feature was mapped to.
@@ -69,7 +116,7 @@ func Read(path string) (Mapping, error) {
 	}
 	defer f.Close()
 
-	out := Mapping{Path: path}
+	out := Mapping{Path: path, Langs: map[string]string{}}
 	node := ""
 	seenRoot := false
 
@@ -106,6 +153,41 @@ func Read(path string) (Mapping, error) {
 
 			out.Entries = append(out.Entries, Entry{Node: node, Feature: feature, Line: line})
 
+		case isKey(text, KeyFeatures):
+			// The list that follows is this node's, so there is nothing to
+			// record here; saying it is how a node also names its language.
+			if node == "" {
+				return Mapping{}, fmt.Errorf(
+					"%s:%d: %q is under no node", path, line, KeyFeatures+":")
+			}
+
+			if rest := keyValue(text, KeyFeatures); rest != "" {
+				return Mapping{}, fmt.Errorf(
+					"%s:%d: %q must list its features one per line, not %q",
+					path, line, KeyFeatures+":", rest)
+			}
+
+		case isKey(text, KeyLanguage):
+			if node == "" {
+				return Mapping{}, fmt.Errorf(
+					"%s:%d: %q is under no node", path, line, KeyLanguage+":")
+			}
+
+			if _, named := out.Langs[node]; named {
+				return Mapping{}, fmt.Errorf(
+					"%s:%d: node %q already named its language; it has one",
+					path, line, node)
+			}
+
+			lang := keyValue(text, KeyLanguage)
+			if !known(lang) {
+				return Mapping{}, fmt.Errorf(
+					"%s:%d: node %q is written in %q, which is not one of %s",
+					path, line, node, lang, strings.Join(Languages, ", "))
+			}
+
+			out.Langs[node] = lang
+
 		case strings.HasSuffix(text, ":"):
 			if !seenRoot {
 				return Mapping{}, fmt.Errorf(
@@ -133,7 +215,50 @@ func Read(path string) (Mapping, error) {
 		return Mapping{}, fmt.Errorf("%s: no %q", path, Root+":")
 	}
 
+	// Every node gets a language, so that nothing downstream repeats the
+	// choice of default.
+	for _, n := range out.Nodes {
+		if _, named := out.Langs[n]; !named {
+			out.Langs[n] = Default
+		}
+	}
+
 	return out, nil
+}
+
+// isKey reports whether a line writes the given key, as `key:` or `key: value`.
+//
+// A node named `language` or `features` is unreachable because of this, which
+// is the price of reading the file without a YAML parser: indentation alone
+// would tell a key from a node, and this reader deliberately does not count
+// it. Both words are poor node names anyway, and Read says so rather than
+// quietly reading one as a key.
+func isKey(text, key string) bool {
+	rest, found := strings.CutPrefix(text, key)
+	if !found {
+		return false
+	}
+
+	return strings.HasPrefix(strings.TrimLeft(rest, " \t"), ":")
+}
+
+// keyValue is what a key line says, empty when it says nothing.
+func keyValue(text, key string) string {
+	rest := strings.TrimPrefix(text, key)
+	rest = strings.TrimLeft(rest, " \t")
+
+	return value(strings.TrimPrefix(rest, ":"))
+}
+
+// known reports whether a language is one this suite can generate and host.
+func known(lang string) bool {
+	for _, candidate := range Languages {
+		if lang == candidate {
+			return true
+		}
+	}
+
+	return false
 }
 
 // strip removes a comment, whether it is the whole line or follows a value.

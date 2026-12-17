@@ -530,3 +530,140 @@ class TestConfigurator:
         configurator = Configurator()
         result = configurator.check_for_feature(sample_features_data, "root")
         assert result == "root"
+
+
+class TestLoadingWhatAFeatureRequires:
+    """What happens to a feature's requirements once the feature is up.
+
+    Each one is loaded by the same verb, which brings up whatever it is
+    declared beneath on its own, so nothing is arranged here beyond naming
+    them -- and a requirement that cannot be loaded at runtime is reported
+    rather than asked for.
+    """
+
+    @pytest.fixture
+    def configurator(self):
+        """A configurator reading a model of one feature with requirements."""
+        features = {
+            'name': 'root',
+            'sub': [
+                {'name': 'alpha', 'includes': ['beta', 'gamma'], 'excludes': ''},
+                {'name': 'beta', 'includes': '', 'excludes': ''},
+                {'name': 'gamma', 'includes': '', 'excludes': ''},
+            ],
+        }
+        configs = {
+            'configs': [
+                {'name': 'alpha', 'isSelected': True,
+                 'bindingMode': 'Dynamic', 'bindingTime': 'Late'},
+                {'name': 'beta', 'isSelected': False,
+                 'bindingMode': 'Dynamic', 'bindingTime': 'Late'},
+                {'name': 'gamma', 'isSelected': False,
+                 'bindingMode': 'Static', 'bindingTime': 'Early'},
+            ]
+        }
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            model_dir = os.path.join(temp_dir, 'model')
+            os.makedirs(model_dir)
+
+            for name, data in (('features.json', features),
+                               ('configs.json', configs)):
+                with open(os.path.join(model_dir, name), 'w') as f:
+                    json.dump(data, f)
+
+            with patch.object(Configurator, '__init__', lambda x: None):
+                made = Configurator()
+                made.base_dir = temp_dir
+                made.model_dir = model_dir
+                made.all_configs = ''
+                made.issue_count = 0
+                yield made
+
+    def loads(self, configurator, feature, up=()):
+        """The commands run while loading what a feature requires.
+
+        ``up`` is what the running system already has, which is a different
+        question from what the configuration records.
+        """
+        with patch('featxcli.configurator.subprocess.run') as run, \
+                patch('featxcli.configurator.hosts.up',
+                      side_effect=lambda name, static_early=False: name in up):
+            configurator.recursive_dependant_load(feature)
+
+        return [call.args[0] for call in run.call_args_list]
+
+    def test_a_requirement_that_can_be_loaded_is_loaded(self, configurator):
+        assert self.loads(configurator, 'alpha') == [
+            ['ros2', 'featx', 'load', '-f', 'beta']
+        ]
+
+    def test_a_static_early_requirement_is_reported_not_requested(self, configurator):
+        # gamma is compiled in, so if it is not up it is absent from the
+        # build and no command can bring it up now.
+        assert ['ros2', 'featx', 'load', '-f', 'gamma'] not in \
+            self.loads(configurator, 'alpha')
+
+    def test_a_requirement_already_up_is_left_alone(self, configurator):
+        # Which is also what keeps two features that require each other from
+        # loading one another without end.
+        assert self.loads(configurator, 'alpha', up=['beta', 'gamma']) == []
+
+    def test_a_requirement_the_configuration_claims_is_still_loaded(self):
+        # The record is not the system: a restart brings up only what is
+        # compiled in and leaves the rest selected but unbound.
+        features = {
+            'name': 'root',
+            'sub': [{'name': 'alpha', 'includes': ['beta'], 'excludes': ''}],
+        }
+        configs = {
+            'configs': [
+                {'name': 'alpha', 'isSelected': True,
+                 'bindingMode': 'Dynamic', 'bindingTime': 'Late'},
+                {'name': 'beta', 'isSelected': True,
+                 'bindingMode': 'Dynamic', 'bindingTime': 'Late'},
+            ]
+        }
+
+        with patch.object(Configurator, 'readFeatures', return_value=features), \
+                patch.object(Configurator, 'readConfigs', return_value=configs):
+            made = Configurator()
+
+            assert self.loads(made, 'alpha') == [
+                ['ros2', 'featx', 'load', '-f', 'beta']
+            ]
+
+    def test_a_feature_requiring_nothing_runs_nothing(self, configurator):
+        assert self.loads(configurator, 'beta') == []
+
+
+class TestTheRuleCheckAnswersForNow:
+    """A check run twice in one process reports what is wrong now, twice."""
+
+    def test_issues_are_counted_afresh_on_each_check(self):
+        features = {
+            'name': 'root',
+            'sub': [{'name': 'parent', 'excludes': '',
+                     'bindingTimeAllowed': 'Late', 'bindingModeAllowed': 'Dynamic',
+                     'sub': [{'name': 'child', 'excludes': '',
+                              'bindingTimeAllowed': 'Late',
+                              'bindingModeAllowed': 'Dynamic'}]}],
+        }
+        configs = {
+            'configs': [
+                {'name': 'parent', 'isSelected': False,
+                 'bindingMode': 'Dynamic', 'bindingTime': 'Late'},
+                {'name': 'child', 'isSelected': True,
+                 'bindingMode': 'Dynamic', 'bindingTime': 'Late'},
+            ]
+        }
+
+        with patch.object(Configurator, 'readFeatures', return_value=features), \
+                patch.object(Configurator, 'readConfigs', return_value=configs):
+            configurator = Configurator()
+
+            first = configurator.checkRules()
+            second = configurator.checkRules()
+
+        assert first == 1
+        assert second == first

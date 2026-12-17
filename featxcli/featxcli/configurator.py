@@ -17,6 +17,8 @@ import os
 import json
 import subprocess
 from pprint import pprint
+from featxcli import hosts
+
 from rclpy.logging import get_logger
 
 logger = get_logger('configurator')
@@ -50,6 +52,15 @@ class Configurator:
             logger.info(f"Error: Could not find configs file at {configs_path}")
         except json.JSONDecodeError:
             logger.info(f"Error: Failed to decode JSON in {configs_path}")
+
+    def reread(self):
+        """Read the configuration again, after another process changed it.
+
+        A load shells out to load what the feature it was given depends on,
+        and each of those records its own selection, so what was read before
+        is out of date by the time the answer matters.
+        """
+        self.all_configs = self.readConfigs()
 
     def get_is_selected(self, name):
         for cfg in self.all_configs['configs']:
@@ -161,6 +172,7 @@ class Configurator:
     def checkRules(self):
         all_features = self.readFeatures()
         self.all_configs = self.readConfigs()
+        self.issue_count = 0
 
         self.traverseModel(all_features)
         logger.info(f"\t--- ({self.issue_count}) issue(s) detected ---")
@@ -187,45 +199,65 @@ class Configurator:
         logger.info("Configuration updated successfully")
 
     def recursive_dependant_load(self, feature_name):
+        """Load what a feature requires, now that the feature itself is up.
+
+        Each requirement is loaded by the same verb, which brings up whatever
+        it is declared beneath before binding it, so there is nothing to
+        arrange here: naming it is enough, and the chain of parents sorts
+        itself out one level at a time.
+
+        What came of it is read back from the configuration rather than from
+        an exit status, because the verb reports what it cannot do and still
+        exits cleanly, and a requirement already bound is skipped, which is
+        also what stops two features that require each other from loading each
+        other forever.
+        """
         includes_value = self.find_feature_includes(feature_name)
-        
-        if isinstance(includes_value, str) and includes_value != "":
-            #run featx command to load single dependant
-            logger.info(f"Updating the following dependencies: {includes_value}")
-            load_dependant_result = subprocess.run(['ros2', 'featx', 'load', '-f', includes_value.strip()],capture_output=True, text=True)
 
-            if load_dependant_result.returncode == 0:
-                logger.info(load_dependant_result.stdout)
-                self.updateConfigModelSelection(includes_value, True)
-                logger.info(f"Dependency {includes_value} selected")
-            elif load_dependant_result.returncode == 1:
-                logger.info(load_dependant_result.stderr)
+        if isinstance(includes_value, str):
+            includes_value = [includes_value] if includes_value else []
 
-        elif isinstance(includes_value, list):
-            #run featx command to load multiple dependants
-            logger.info(f"Updating the following dependencies: {includes_value}")
+        if not includes_value:
+            return
 
-            for feature_value in includes_value:
-                #check if parent is not root
-                parent_name = self.get_parent(feature_value)
-                logger.info(f"Dependant: {feature_value} ----- Parent: {parent_name}")
+        logger.info(f"Updating the following dependencies: {includes_value}")
 
-                if parent_name != "root":
-                    load_dependant_parent_result = subprocess.run(['ros2', 'featx', 'load', '-f', parent_name.strip()],capture_output=True, text=True)
-                    if load_dependant_parent_result.returncode == 0:
-                        logger.info(load_dependant_parent_result.stdout)
-                        logger.info(f"Parent {parent_name} of dependency {feature_value} selected")
-                        load_dependant_multiple_result = subprocess.run(['ros2', 'featx', 'load', '-f', feature_value.strip()],capture_output=True, text=True)
-                else:
-                    load_dependant_multiple_result = subprocess.run(['ros2', 'featx', 'load', '-f', feature_value.strip()],capture_output=True, text=True)
+        for feature_value in includes_value:
+            required = feature_value.strip()
+            self.reread()
 
-                    if load_dependant_multiple_result.returncode == 0:
-                        logger.info(load_dependant_multiple_result.stdout)
-                        self.updateConfigModelSelection(feature_value, True)
-                        logger.info(f"Dependency {feature_value} selected")
-                    elif load_dependant_multiple_result.returncode == 1:
-                        logger.info(load_dependant_multiple_result.stderr)
-        
+            early = (self.get_binding_mode(required) == "Static"
+                     and self.get_binding_time(required) == "Early")
+
+            if hosts.up(required, static_early=early):
+                # Asked of the running system rather than of the
+                # configuration, which goes on claiming what a restart left
+                # selected but did not bind. This is also what stops two
+                # features that require each other from loading each other
+                # without end.
+                logger.info(f"Dependency {required} is already up")
+                continue
+
+            if early:
+                # Not up and compiled in, which means absent from the build:
+                # the requirement is unmet until a rebuild carries it.
+                logger.info(
+                    f"Dependency {required} is bound static early and is not up, so "
+                    f"selecting it takes a rebuild: set it in configs.ftx and run "
+                    f"ros2 featx start_config")
+                continue
+
+            logger.info(f"Loading dependency {required} of {feature_name} ...")
+            subprocess.run(["ros2", "featx", "load", "-f", required])
+
+            self.reread()
+
+            if self.get_is_selected(required):
+                logger.info(f"Dependency {required} selected")
+            else:
+                logger.info(
+                    f"Dependency {required} was not loaded, so {feature_name} is up "
+                    f"without it")
 
     def get_feature_includes(self, features, name):
         

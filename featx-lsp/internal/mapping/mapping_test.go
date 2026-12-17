@@ -27,7 +27,7 @@ nodes:
     - elevator
     - lift   # the one that lifts
 
-  "py_plugin_executor":
+  "startup":
     - 'boot'
 `))
 	if err != nil {
@@ -37,7 +37,7 @@ nodes:
 	want := []Entry{
 		{Node: "elevator", Feature: "elevator", Line: 4},
 		{Node: "elevator", Feature: "lift", Line: 5},
-		{Node: "py_plugin_executor", Feature: "boot", Line: 8},
+		{Node: "startup", Feature: "boot", Line: 8},
 	}
 
 	if len(m.Entries) != len(want) {
@@ -61,6 +61,62 @@ nodes:
 
 // A node that lists nothing is kept, so that a diagnostic can still name it
 // as somewhere a feature could go.
+// The long form, which is the only way a node says it is written in anything
+// but the default language. The features it lists are read exactly as the
+// short form's are.
+func TestReadReadsALanguageAndTheFeaturesUnderIt(t *testing.T) {
+	m, err := Read(write(t, `nodes:
+  elevator:
+    - lift
+
+  startup:
+    language: rclpy
+    features:
+      - init_checks
+      - boot
+`))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+
+	want := []Entry{
+		{Node: "elevator", Feature: "lift", Line: 3},
+		{Node: "startup", Feature: "init_checks", Line: 8},
+		{Node: "startup", Feature: "boot", Line: 9},
+	}
+
+	if len(m.Entries) != len(want) {
+		t.Fatalf("Entries = %v, want %v", m.Entries, want)
+	}
+
+	for i, e := range m.Entries {
+		if e != want[i] {
+			t.Errorf("Entries[%d] = %v, want %v", i, e, want[i])
+		}
+	}
+
+	if got := m.LanguageOf("startup"); got != Python {
+		t.Errorf("LanguageOf(startup) = %q, want %q", got, Python)
+	}
+}
+
+// A node that names no language is C++, and says so when asked rather than
+// leaving the caller to know what the default is.
+func TestReadGivesEveryNodeALanguage(t *testing.T) {
+	m, err := Read(write(t, "nodes:\n  elevator:\n    - lift\n"))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+
+	if got := m.Langs["elevator"]; got != Default {
+		t.Errorf("Langs[elevator] = %q, want %q", got, Default)
+	}
+
+	if got := m.LanguageOf("nowhere"); got != Default {
+		t.Errorf("LanguageOf(nowhere) = %q, want %q", got, Default)
+	}
+}
+
 func TestReadKeepsANodeWithNoFeatures(t *testing.T) {
 	m, err := Read(write(t, "nodes:\n  elevator:\n"))
 	if err != nil {
@@ -89,6 +145,17 @@ func TestReadRejectsWhatItCannotRead(t *testing.T) {
 		"nothing at all":          {"# empty\n", `no "nodes:"`},
 		"a node with no name":     {"nodes:\n  '':\n", "a node with no name"},
 		"a feature with no name":  {"nodes:\n  elevator:\n    - ''\n", "a feature with no name"},
+		"a language not offered": {
+			"nodes:\n  elevator:\n    language: rust\n", `not one of rclcpp, rclpy`},
+		"a language under no node": {
+			"nodes:\n    language: rclpy\n", `"language:" is under no node`},
+		"a language named twice": {
+			"nodes:\n  elevator:\n    language: rclpy\n    language: rclcpp\n",
+			"already named its language"},
+		"features given inline": {
+			"nodes:\n  elevator:\n    features: lift\n", "one per line"},
+		"features under no node": {
+			"nodes:\n    features:\n", `"features:" is under no node`},
 	}
 
 	for name, c := range cases {

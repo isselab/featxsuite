@@ -21,7 +21,7 @@ what it takes: the host declares the parameters, loads the plugins with
 
 Which features are bound is said by one parameter, ``features``::
 
-    ros2 param set /py_plugin_executor features "['boot', 'init_checks']"
+    ros2 param set /startup features "['boot', 'init_checks']"
 
 A name that appears in that list is bound, a name that disappears is unbound,
 and which plugin implements a name is found from the name itself in

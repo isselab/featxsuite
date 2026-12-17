@@ -50,7 +50,7 @@ func TestMappingAgreesWithTheModel(t *testing.T) {
 	model, file := checkMap(mapModel, mapped(
 		[2]string{"elevator", "elevator"},
 		[2]string{"elevator", "lift"},
-		[2]string{"py_plugin_executor", "boot"},
+		[2]string{"startup", "boot"},
 	))
 
 	if len(model) != 0 || len(file) != 0 {
@@ -78,7 +78,7 @@ func TestMappingReportsAParameter(t *testing.T) {
 		[2]string{"elevator", "elevator"},
 		[2]string{"elevator", "lift"},
 		[2]string{"elevator", "max_height"},
-		[2]string{"py_plugin_executor", "boot"},
+		[2]string{"startup", "boot"},
 	))
 
 	if len(file) != 1 || !strings.Contains(file[0], `"max_height" is a double parameter`) {
@@ -93,7 +93,7 @@ func TestMappingReportsAFeatureTheModelDoesNotDeclare(t *testing.T) {
 		[2]string{"elevator", "elevator"},
 		[2]string{"elevator", "lift"},
 		[2]string{"elevator", "lowerer"},
-		[2]string{"py_plugin_executor", "boot"},
+		[2]string{"startup", "boot"},
 	))
 
 	if len(file) != 1 || !strings.Contains(file[0], `"lowerer" is not declared in the model`) {
@@ -104,7 +104,7 @@ func TestMappingReportsAFeatureTheModelDoesNotDeclare(t *testing.T) {
 		[2]string{"elevator", "elevator"},
 		[2]string{"elevator", "lift"},
 		[2]string{"elevator", "lowerer"},
-		[2]string{"py_plugin_executor", "boot"},
+		[2]string{"startup", "boot"},
 	)); len(lines) != 1 || lines[0].Range.Line != 2 {
 		t.Errorf("reported at line %v, want the third line of the mapping", lines)
 	}
@@ -116,8 +116,8 @@ func TestMappingReportsAFeatureListedTwice(t *testing.T) {
 	_, file := checkMap(mapModel, mapped(
 		[2]string{"elevator", "elevator"},
 		[2]string{"elevator", "lift"},
-		[2]string{"py_plugin_executor", "boot"},
-		[2]string{"py_plugin_executor", "lift"},
+		[2]string{"startup", "boot"},
+		[2]string{"startup", "lift"},
 	))
 
 	if len(file) != 1 || !strings.Contains(file[0], `"lift" is already given node "elevator"`) {
@@ -131,11 +131,42 @@ func TestMappingReportsAStaticEarlyFeatureOnAnotherNode(t *testing.T) {
 	_, file := checkMap(mapModel, mapped(
 		[2]string{"shelf", "elevator"},
 		[2]string{"elevator", "lift"},
-		[2]string{"py_plugin_executor", "boot"},
+		[2]string{"startup", "boot"},
 	))
 
 	if len(file) != 1 || !strings.Contains(file[0], `it cannot run on node "shelf"`) {
 		t.Errorf("got %v, want elevator reported", file)
+	}
+}
+
+// A static early feature is compiled in, and there is nothing to compile a
+// Python one into, so the binding and the node's language contradict.
+func TestMappingReportsAStaticEarlyFeatureOnAPythonNode(t *testing.T) {
+	m := mapped(
+		[2]string{"elevator", "elevator"},
+		[2]string{"elevator", "lift"},
+		[2]string{"startup", "boot"},
+	)
+	m.Langs = map[string]string{"elevator": mapping.Python}
+
+	_, file := checkMap(mapModel, m)
+
+	if len(file) != 1 || !strings.Contains(file[0], "written in rclpy") {
+		t.Errorf("got %v, want elevator reported", file)
+	}
+}
+
+// The same mapping in C++ is the ordinary arrangement and says nothing.
+func TestMappingAcceptsAStaticEarlyFeatureOnItsOwnCppNode(t *testing.T) {
+	m := mapped(
+		[2]string{"elevator", "elevator"},
+		[2]string{"elevator", "lift"},
+		[2]string{"startup", "boot"},
+	)
+	m.Langs = map[string]string{"startup": mapping.Python}
+
+	if model, file := checkMap(mapModel, m); len(model) != 0 || len(file) != 0 {
+		t.Errorf("got %v and %v, want nothing reported", model, file)
 	}
 }
 
@@ -145,7 +176,7 @@ func TestMappingReportsTheRoot(t *testing.T) {
 		[2]string{"elevator", "RB-1-BASE"},
 		[2]string{"elevator", "elevator"},
 		[2]string{"elevator", "lift"},
-		[2]string{"py_plugin_executor", "boot"},
+		[2]string{"startup", "boot"},
 	))
 
 	if len(file) != 1 || !strings.Contains(file[0], "is the model's root") {

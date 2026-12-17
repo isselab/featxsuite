@@ -17,7 +17,7 @@
 A feature is a class, so it needs a node to run on, and featxcli's
 ``config/feature_node_mapping.yaml`` says which node each feature belongs to.
 Usually that is a node of the feature's own package -- ``boot`` and
-``init_checks`` on ``py_plugin_executor`` -- and such a node hosts its
+``init_checks`` on ``startup`` -- and such a node hosts its
 features by owning a :class:`featxbinder_py.host.FeatureHost`, which is all
 this process does.
 
@@ -26,7 +26,7 @@ one thing you can always run: being an ordinary node, it answers to
 ``-r __node:=<name>``, so it can stand in for a node that is not written yet::
 
     ros2 run featxbinder_py featx_py_binder
-    ros2 run featxbinder_py featx_py_binder --ros-args -r __node:=py_plugin_executor
+    ros2 run featxbinder_py featx_py_binder --ros-args -r __node:=startup
 
 ``featxbinder``'s ``featx_binder`` is the same thing for the features written
 in C++. What the host expects of a feature, and the parameters it is driven

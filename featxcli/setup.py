@@ -8,8 +8,10 @@ setup(
     packages=find_packages(exclude=['test']),
     package_data={
         # The model the verbs read, and the mapping that says which node each
-        # feature belongs to. Both are data the installed package needs.
-        package_name: ['model/*.json', 'config/*.yaml'],
+        # feature belongs to. Both are data the installed package needs. The
+        # .ftx sources ship too: `featx scaffold` hands the model to
+        # featx-lsp, which reads the DSL rather than the emitted JSON.
+        package_name: ['model/*.json', 'model/*.ftx', 'config/*.yaml'],
     },
     data_files=[
         ('share/ament_index/resource_index/packages',
@@ -48,6 +50,7 @@ setup(
             'load = featxcli.verb.load:LoadVerb',
             'unload = featxcli.verb.unload:UnloadVerb',
             'start_config = featxcli.verb.start_config:StartConfigVerb',
+            'scaffold = featxcli.verb.scaffold:ScaffoldVerb',
         ],
     },
 )

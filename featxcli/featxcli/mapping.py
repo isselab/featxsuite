@@ -26,6 +26,20 @@ features from one package may belong on different nodes, and a node may host
 features from several packages. So it is written down, and a feature missing
 from the file is an error rather than a guess: a class with no node has nowhere
 to run.
+
+A node also says what language its features are written in, where that is not
+the default::
+
+    nodes:
+      startup:
+        language: rclpy
+        features:
+          - startup
+          - init_checks
+          - boot
+
+That is a deployment decision of the same kind. It cannot be derived before the
+features exist, which is exactly when :mod:`featxcli.scaffold` needs it.
 """
 
 import os
@@ -39,6 +53,23 @@ FILE = os.path.join(
 
 #: The key the nodes sit under.
 ROOT = 'nodes'
+
+#: The keys a node may carry instead of listing its features directly.
+KEY_LANGUAGE = 'language'
+KEY_FEATURES = 'features'
+
+#: The languages a node's features can be written in, named after the client
+#: library its host uses so that one word means the same thing everywhere.
+CPP = 'rclcpp'
+PYTHON = 'rclpy'
+
+#: What a node that names no language is written in. C++ is the default
+#: because only featxbinder's host can have a ``static early`` feature compiled
+#: into it; rclpy cannot host those at all.
+DEFAULT_LANGUAGE = CPP
+
+#: Every language, for a message that has to name them.
+LANGUAGES = (CPP, PYTHON)
 
 
 class Malformed(Exception):
@@ -57,6 +88,98 @@ def nodes(path=None):
     if not os.path.isfile(path):
         return {}
 
+    found = _read(path)
+
+    out = {}
+
+    for node, written in found.items():
+        features, _ = _node(path, str(node), written)
+        out[str(node)] = features
+
+    return out
+
+
+def languages(path=None):
+    """The mapping as ``{node name: language}``, every node included.
+
+    A node that names no language is reported as the default rather than left
+    out, so that nothing downstream has to know what the default is.
+    """
+    path = path or FILE
+
+    if not os.path.isfile(path):
+        return {}
+
+    out = {}
+
+    for node, written in _read(path).items():
+        _, language = _node(path, str(node), written)
+        out[str(node)] = language
+
+    return out
+
+
+def language_of(node_name, path=None):
+    """The language one node's features are written in.
+
+    A node the mapping does not name reads as the default, since that is what
+    would be generated were it added.
+    """
+    wanted = absolute(node_name)
+
+    for node, language in languages(path).items():
+        if absolute(node) == wanted:
+            return language
+
+    return DEFAULT_LANGUAGE
+
+
+def _node(path, node, written):
+    """One node as it was written, as ``([feature], language)``.
+
+    Two shapes are accepted: the features on their own, or a ``language`` and
+    a ``features`` holding that same list. Anything else is refused rather
+    than half-read, since a node whose features went missing would read as a
+    node that hosts nothing.
+    """
+    if written is None:
+        return [], DEFAULT_LANGUAGE
+
+    if isinstance(written, list):
+        return [str(feature) for feature in written], DEFAULT_LANGUAGE
+
+    if not isinstance(written, dict):
+        raise Malformed(
+            f'{path}: node {node!r} must list its features, one per line')
+
+    unknown = [str(key) for key in written if key not in (KEY_LANGUAGE, KEY_FEATURES)]
+
+    if unknown:
+        raise Malformed(
+            f'{path}: node {node!r} carries {", ".join(sorted(unknown))}, and a node '
+            f'holds only {KEY_LANGUAGE!r} and {KEY_FEATURES!r}')
+
+    language = written.get(KEY_LANGUAGE) or DEFAULT_LANGUAGE
+
+    if language not in LANGUAGES:
+        raise Malformed(
+            f'{path}: node {node!r} is written in {language!r}, which is not one of '
+            f'{", ".join(LANGUAGES)}')
+
+    features = written.get(KEY_FEATURES)
+
+    if features is None:
+        features = []
+
+    if not isinstance(features, list):
+        raise Malformed(
+            f'{path}: node {node!r} must list its features, one per line')
+
+    return [str(feature) for feature in features], str(language)
+
+
+def _read(path):
+    """The nodes as the file writes them, before any shape is settled."""
     with open(path, encoding='utf-8') as f:
         loaded = yaml.safe_load(f) or {}
 
@@ -68,19 +191,7 @@ def nodes(path=None):
     if not isinstance(found, dict):
         raise Malformed(f'{path}: {ROOT!r} must hold a node per key')
 
-    out = {}
-
-    for node, features in found.items():
-        if features is None:
-            features = []
-
-        if not isinstance(features, list):
-            raise Malformed(
-                f'{path}: node {node!r} must list its features, one per line')
-
-        out[str(node)] = [str(feature) for feature in features]
-
-    return out
+    return found
 
 
 def node_for(feature_name, path=None):

@@ -15,10 +15,19 @@
 # into it: compiled in behind its `#ifdef` when the binding is `static early`,
 # loaded like any other plugin otherwise. The rest are loaded into the same
 # node at runtime, which is what makes them siblings at all.
+#
+# A node whose features are not written in rclcpp says so with `language`, and
+# then lists them under `features`. That is what `ros2 featx scaffold` reads to
+# know which kind of package to write, since the language of a feature that has
+# not been written yet is nowhere else to be found. Only rclcpp and rclpy are
+# accepted, and a `static early` feature cannot sit on an rclpy node: there is
+# nothing to compile it into.
 
 nodes:
   navigation:
     - navigation
+    - navigation_velocity
+    - navigation_path
     - to_loading
     - to_delivery
     - to_base
@@ -41,6 +50,9 @@ nodes:
     - localization
     - pose
 
-  py_plugin_executor:
-    - init_checks
-    - boot
+  startup:
+    language: rclpy
+    features:
+      - startup
+      - init_checks
+      - boot

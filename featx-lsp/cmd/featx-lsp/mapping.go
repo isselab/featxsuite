@@ -102,6 +102,17 @@ func checkMapping(file *ftx.File, m mapping.Mapping) ([]ftx.Diagnostic, []locate
 				"feature %q is bound static early, so it is compiled into the node of its "+
 					"own name; it cannot run on node %q",
 				e.Feature, e.Node))
+
+		case ft.Mode == ftx.ModeStatic && ft.Time == ftx.TimeEarly &&
+			m.LanguageOf(e.Node) == mapping.Python:
+			// There is nothing to compile a Python feature into, so this
+			// binding and this language cannot both hold. Saying so here
+			// catches it before anything is written: the implementations
+			// check can only report it once the class exists.
+			inMapping = append(inMapping, at(e,
+				"feature %q is bound static early, which is compiled in, but node %q is "+
+					"written in %s; bind it dynamically or host it on a %s node",
+				e.Feature, e.Node, mapping.Python, mapping.Cpp))
 		}
 	}
 

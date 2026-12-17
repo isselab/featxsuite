@@ -130,11 +130,16 @@ some of these findings name a `.yaml` line rather than an `.ftx` one:
   flag and so belongs to whatever node that flag does;
 - a feature listed under two nodes, since it runs on one;
 - a `static early` feature listed under a node other than its own, which it
-  cannot run on: it is compiled into an executable of its own name.
+  cannot run on: it is compiled into an executable of its own name;
+- a `static early` feature on a node written in `rclpy`, where the binding and
+  the language contradict each other: that binding is compiled in, and there
+  is nothing to compile a Python feature into.
 
 Only the shape featxcli writes is read — names listed under names, beneath a
-single `nodes:` — and a file that is not that shape is reported with the line
-to look at rather than half read. Like the implementation check this is asked
+single `nodes:`, with a node either listing its features directly or naming a
+`language` and listing them under `features` — and a file that is not that
+shape is reported with the line to look at rather than half read. `rclcpp` and
+`rclpy` are the languages; anything else is refused where it is written. Like the implementation check this is asked
 for and never reported by the editor, since the mapping is a second file the
 model knows nothing about; unlike it, the answer is the same wherever you run
 it, because both files are in the repository.

@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import subprocess
+
 from featxcli import hosts, mapping, plugins
 from featxcli.configurator import Configurator
 
@@ -21,6 +23,15 @@ from ros2cli.verb import VerbExtension
 
 configurator = Configurator()
 logger = get_logger('load')
+
+#: What get_parent answers for a feature declared at the top of the model.
+ROOT = "root"
+
+
+def static_early(feature_name):
+    """Whether a feature is compiled in rather than bound at runtime."""
+    return (configurator.get_binding_mode(feature_name) == "Static"
+            and configurator.get_binding_time(feature_name) == "Early")
 
 
 class LoadVerb(VerbExtension):
@@ -59,7 +70,7 @@ class LoadVerb(VerbExtension):
             # Bound by the preprocessor: it is in the binary and launched with
             # the system, or it is absent from the binary altogether. Either
             # way there is nothing to load.
-            if self.already_bound(feature_name):
+            if hosts.up(feature_name, static_early=True):
                 logger.info(
                     f"The feature {feature_name} you are attempting to select has "
                     f"been bound static and loaded at compile time.")
@@ -70,19 +81,75 @@ class LoadVerb(VerbExtension):
 
             return
 
+        if not self.bring_up_parent(feature_name):
+            return
+
         logger.info(f"*** Loading feature: {feature_name}...***")
         self.load_plugin(feature_name)
 
-    def already_bound(self, feature_name):
-        """Whether the feature is up, as a plugin or as a launched node."""
-        if hosts.holding(feature_name) is not None:
+    def bring_up_parent(self, feature_name):
+        """Select the feature this one is declared beneath, before binding it.
+
+        A feature is selected inside its parent: the model forbids a selected
+        child beneath a deselected parent, and that rule is checked before
+        every command. So the order matters and only one order works. Binding
+        the child first makes the configuration invalid, and the command that
+        would put it right -- loading the parent -- is then refused by the
+        check, which is the state this reports instead of creating.
+
+        Only the immediate parent is handled here. Loading it runs this verb
+        again, which brings up its own parent, so the whole chain comes up
+        outermost first.
+
+        Returns False when the parent cannot be brought up, in which case
+        nothing is bound.
+        """
+        parent = configurator.get_parent(feature_name)
+
+        if parent is None or parent == ROOT:
             return True
 
-        if f"/{feature_name}" in hosts.nodes():
-            logger.info("Found static feature running as node")
+        if self.is_up(parent):
             return True
 
-        return False
+        # A static early parent is compiled in or it is absent, so no command
+        # can bring it up now, however the child is bound.
+        if static_early(parent):
+            logger.info(
+                f"{feature_name} is declared beneath {parent}, which is not up and is "
+                f"bound static early: it is compiled in rather than loaded, so it "
+                f"cannot be brought up now. Select {parent} in configs.ftx and run "
+                f"ros2 featx start_config.")
+            return False
+
+        logger.info(
+            f"{feature_name} is declared beneath {parent}, which is not up. "
+            f"Loading {parent} first ...")
+
+        subprocess.run(["ros2", "featx", "load", "-f", parent.strip()])
+
+        # Whether it worked is read back rather than taken from the exit
+        # status: the verb reports what it cannot do and still exits cleanly.
+        configurator.reread()
+
+        if not self.is_up(parent):
+            logger.info(
+                f"{parent} was not brought up, so {feature_name} was left alone: a "
+                f"feature cannot be selected while the feature it sits beneath is not.")
+            return False
+
+        return True
+
+    def is_up(self, feature_name):
+        """Whether a feature is both bound and on the books.
+
+        Two different questions, and both have to be yes. The configuration
+        alone does not answer it: a restart brings up only what is compiled
+        in, so the configuration goes on claiming the dynamic features it was
+        left selecting while nothing has them bound.
+        """
+        return bool(configurator.get_is_selected(feature_name)) and \
+            hosts.up(feature_name, static_early=static_early(feature_name))
 
     def load_plugin(self, feature_name):
         """Bind the plugin implementing a feature into the node it belongs to.

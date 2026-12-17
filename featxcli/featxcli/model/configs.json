@@ -7,12 +7,18 @@
             "bindingMode": "Static"
         },
         {
+            "name": "navigation_velocity",
+            "isSelected": false,
+            "bindingTime": "Late",
+            "bindingMode": "Static"
+        },
+        {
             "name": "vel_min",
-            "isSelected": true
+            "isSelected": false
         },
         {
             "name": "vel_max",
-            "isSelected": true
+            "isSelected": false
         },
         {
             "name": "navigation_mode",
@@ -20,7 +26,7 @@
         },
         {
             "name": "to_loading",
-            "isSelected": true,
+            "isSelected": false,
             "bindingTime": "Late",
             "bindingMode": "Dynamic"
         },
@@ -104,6 +110,12 @@
         },
         {
             "name": "boot",
+            "isSelected": false,
+            "bindingTime": "Late",
+            "bindingMode": "Static"
+        },
+        {
+            "name": "startup",
             "isSelected": false,
             "bindingTime": "Late",
             "bindingMode": "Static"

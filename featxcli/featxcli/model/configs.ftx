@@ -1,8 +1,9 @@
 navigation true {static early}
-vel_min true
-vel_max true
+navigation_velocity false {static late}
+vel_min false
+vel_max false
 navigation_mode true
-to_loading true {dynamic late}
+to_loading false {dynamic late}
 to_delivery false {dynamic late}
 to_base false {dynamic late}
 elevator true {static early}
@@ -17,3 +18,4 @@ init_checks false {static late}
 localization false {static late}
 pose false {static late}
 boot false {static late}
+startup false {static late}
